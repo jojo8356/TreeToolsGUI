@@ -1,0 +1,20 @@
+[package]
+name = "arbor-native"
+version = "1.0.0"
+edition = "2021"
+description = "Un éditeur d'arbres desktop natif, sans moteur web"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rfd = "0.15"
+directories = "6.0"
+uuid = { version = "1.16", features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1
