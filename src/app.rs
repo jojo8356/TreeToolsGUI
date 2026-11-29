@@ -24,6 +24,118 @@ fn color(name: &str) -> Color32 {
     }
 }
 
+/// Interrupteur iOS-style : piste arrondie + curseur animé.
+/// Utilisé pour afficher ou masquer la description dans le panneau propriétés.
+fn switch_ui(ui: &mut egui::Ui, on: &mut bool, id: egui::Id) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(34.0, 19.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let hover = response.hovered();
+    let pressed = response.is_pointer_button_down_on();
+    let track = if *on {
+        if pressed {
+            Color32::from_rgb(133, 106, 217)
+        } else if hover {
+            Color32::from_rgb(180, 158, 252)
+        } else {
+            PURPLE
+        }
+    } else if pressed {
+        Color32::from_rgb(58, 65, 80)
+    } else if hover {
+        Color32::from_rgb(96, 104, 122)
+    } else {
+        Color32::from_rgb(80, 87, 104)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 9.5, track);
+    let t = ui
+        .ctx()
+        .animate_value_with_time(id, if *on { 1.0 } else { 0.0 }, 0.14);
+    let knob_r = 7.0;
+    let margin = 2.5;
+    let x = egui::lerp(
+        (rect.left() + margin + knob_r)..=(rect.right() - margin - knob_r),
+        t,
+    );
+    painter.circle_filled(
+        Pos2::new(x, rect.center().y),
+        knob_r,
+        Color32::from_rgb(250, 251, 253),
+    );
+    response
+}
+
+/// Petite icône poubelle dessinée avec des primitives : nette à toutes les tailles,
+/// contrairement à une police emoji qui peut manquer au rendu.
+fn draw_trash_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let s = size / 15.0;
+    let p = |dx: f32, dy: f32| Pos2::new(center.x + dx * s, center.y + dy * s);
+    let stroke = Stroke::new((1.7 * s).max(1.0), color);
+    // Poignée
+    painter.line(vec![p(-2.5, -7.5), p(-2.5, -4.0)], stroke);
+    painter.line(vec![p(2.5, -7.5), p(2.5, -4.0)], stroke);
+    painter.line(vec![p(-2.5, -7.5), p(2.5, -7.5)], stroke);
+    // Couvercle
+    painter.line(vec![p(-7.5, -4.0), p(7.5, -4.0)], stroke);
+    // Corps
+    painter.rect_stroke(
+        Rect::from_min_max(p(-5.5, -4.0), p(5.5, 7.5)),
+        1.5 * s,
+        stroke,
+        egui::epaint::StrokeKind::Inside,
+    );
+    // Rainures
+    painter.line(vec![p(-1.9, -1.2), p(-1.9, 4.8)], stroke);
+    painter.line(vec![p(1.9, -1.2), p(1.9, 4.8)], stroke);
+}
+
+/// Bouton destructif plein largeur : fond rouge, texte blanc et icône poubelle.
+/// Suivant les bonnes pratiques de design (shadcn/ui, Material Design) :
+/// le rouge est réservé aux actions destructives, le texte est blanc pour un
+/// contraste maximal, et l'icône poubelle rend l'action immédiatement reconnaissable.
+fn danger_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    let size = Vec2::new(ui.available_width(), 32.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let hover = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let fill = if !enabled {
+        Color32::from_rgb(56, 62, 76)
+    } else if pressed {
+        Color32::from_rgb(165, 47, 56)
+    } else if hover {
+        Color32::from_rgb(215, 72, 81)
+    } else {
+        Color32::from_rgb(197, 62, 71)
+    };
+    let fg = if enabled { Color32::WHITE } else { MUTED };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, fill);
+    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(13.5), fg);
+    let icon_r = 7.5;
+    let gap = 8.0;
+    let total = icon_r * 2.0 + gap + galley.size().x;
+    let cx = rect.center().x - total * 0.5 + icon_r;
+    let cy = rect.center().y;
+    draw_trash_icon(painter, Pos2::new(cx, cy), icon_r * 2.0, fg);
+    painter.text(
+        Pos2::new(cx + icon_r + gap, cy),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(13.5),
+        fg,
+    );
+    response
+}
+
 struct Drag {
     node: Option<String>,
     start: Pos2,
@@ -44,6 +156,7 @@ pub struct ArborApp {
     grid: bool,
     hand: bool,
     help: bool,
+    show_description: bool,
     dirty: bool,
     changed: Instant,
     toast: String,
@@ -78,6 +191,7 @@ impl ArborApp {
             grid: true,
             hand: false,
             help: false,
+            show_description: true,
             dirty: false,
             changed: Instant::now(),
             toast: String::new(),
@@ -333,20 +447,38 @@ impl ArborApp {
             }
         }
         ui.add_space(10.0);
-        ui.label("Description");
-        let mut description = n.description.clone();
-        if ui
-            .add(
-                egui::TextEdit::multiline(&mut description)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
-            self.remember();
-            if let Some(n) = self.doc.find_mut(&self.selected) {
-                n.description = description;
+        ui.horizontal(|ui| {
+            ui.label("Description");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let toggle = switch_ui(
+                    ui,
+                    &mut self.show_description,
+                    egui::Id::new("description-switch"),
+                );
+                let _ = toggle.on_hover_text("Afficher ou masquer la description");
+            });
+        });
+        if self.show_description {
+            let mut description = n.description.clone();
+            if ui
+                .add(
+                    egui::TextEdit::multiline(&mut description)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                self.remember();
+                if let Some(n) = self.doc.find_mut(&self.selected) {
+                    n.description = description;
+                }
             }
+        } else {
+            ui.label(
+                egui::RichText::new("Description masquée")
+                    .size(11.0)
+                    .color(MUTED),
+            );
         }
         ui.add_space(12.0);
         ui.label("Couleur");
@@ -411,16 +543,8 @@ impl ArborApp {
         ui.add_space(20.0);
         ui.separator();
         ui.add_space(10.0);
-        if ui
-            .add_enabled(
-                n.id != self.doc.root_id,
-                egui::Button::new(
-                    egui::RichText::new("Supprimer le nœud")
-                        .color(Color32::from_rgb(238, 137, 148)),
-                ),
-            )
-            .clicked()
-        {
+        let can_delete = n.id != self.doc.root_id;
+        if danger_button(ui, can_delete, "Supprimer le nœud").clicked() && can_delete {
             self.delete();
         }
         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
