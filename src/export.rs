@@ -6,7 +6,7 @@
 use crate::icons;
 use crate::theme::{self, color};
 use crate::tree::{Document, Node};
-use ab_glyph::{Font as _, FontRef, Glyph, GlyphId, Point, PxScaleFont, ScaleFont as _};
+use ab_glyph::{FontRef, Glyph, GlyphId, Point, PxScaleFont, ScaleFont as _};
 use eframe::egui::Color32;
 use image::{ExtendedColorType, ImageEncoder};
 
@@ -26,12 +26,6 @@ pub enum ImgFormat {
 }
 
 impl ImgFormat {
-    pub fn label(self) -> &'static str {
-        match self {
-            ImgFormat::Png => "PNG (sans perte)",
-            ImgFormat::Jpeg => "JPG (compressé)",
-        }
-    }
     pub fn extension(self) -> &'static str {
         match self {
             ImgFormat::Png => "png",
@@ -49,12 +43,6 @@ pub enum ImgQuality {
 }
 
 impl ImgQuality {
-    pub fn label(self) -> &'static str {
-        match self {
-            ImgQuality::Optimale => "Optimale",
-            ImgQuality::Max => "Qualité maximale",
-        }
-    }
     pub fn scale(self) -> f32 {
         match self {
             ImgQuality::Optimale => 1.0,

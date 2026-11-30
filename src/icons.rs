@@ -23,11 +23,6 @@ fn parsed() -> &'static HashMap<&'static str, Vec<Vec<(f32, f32)>>> {
     })
 }
 
-/// Existe-t-il une icône portant ce nom ?
-pub fn exists(name: &str) -> bool {
-    parsed().contains_key(name)
-}
-
 /// Polylignes normalisées (espace 24 × 24) d'une icône, pour les rendus
 /// personnalisés (export image logiciel, par exemple).
 pub fn polylines(name: &str) -> &'static [Vec<(f32, f32)>] {
