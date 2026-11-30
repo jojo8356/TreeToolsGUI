@@ -148,6 +148,13 @@ fn node_subtitle(n: &Node, root_id: &str) -> String {
     }
 }
 
+/// Édition inline du titre d'un nœud (double-clic sur le canvas).
+#[derive(Clone)]
+struct EditState {
+    node: String,
+    buffer: String,
+}
+
 struct Drag {
     node: Option<String>,
     start: Pos2,
@@ -162,6 +169,7 @@ pub struct ArborApp {
     zoom: f32,
     initialized: bool,
     drag: Option<Drag>,
+    edit: Option<EditState>,
     undo: Vec<Document>,
     redo: Vec<Document>,
     search: String,
@@ -198,6 +206,7 @@ impl ArborApp {
             zoom: 1.0,
             initialized: false,
             drag: None,
+            edit: None,
             undo: Vec::new(),
             redo: Vec::new(),
             search: String::new(),
@@ -260,6 +269,17 @@ impl ArborApp {
     }
     fn delete(&mut self) {
         if self.selected != self.doc.root_id {
+            let edited_gone = self
+                .edit
+                .as_ref()
+                .map(|e| {
+                    e.node == self.selected
+                        || self.doc.descendants(&self.selected).contains(&e.node)
+                })
+                .unwrap_or(false);
+            if edited_gone {
+                self.edit = None;
+            }
             self.remember();
             let parent = self
                 .doc
@@ -268,6 +288,25 @@ impl ArborApp {
             self.doc.remove(&self.selected.clone());
             self.selected = parent.unwrap_or_else(|| self.doc.root_id.clone());
             self.notify("Nœud supprimé — Ctrl Z pour annuler");
+        }
+    }
+    /// Valide l'édition inline du titre (Entrée, ou clic ailleurs).
+    fn commit_edit(&mut self) {
+        if let Some(e) = self.edit.take() {
+            let new_label = e.buffer.trim().to_string();
+            if !new_label.is_empty() {
+                let changed = self
+                    .doc
+                    .find(&e.node)
+                    .map(|n| n.label != new_label)
+                    .unwrap_or(false);
+                if changed {
+                    self.remember();
+                    if let Some(n) = self.doc.find_mut(&e.node) {
+                        n.label = new_label;
+                    }
+                }
+            }
         }
     }
     fn save(&mut self) {
@@ -360,14 +399,23 @@ impl ArborApp {
     /// Largeur d'un nœud : épouse le texte affiché (titre, et sous-titre hors mode compact),
     /// avec bornes pour rester lisible. La mesure est mémoïsée par egui : coût par frame négligeable.
     fn node_w(&self, ctx: &egui::Context, n: &Node) -> f32 {
-        let label: String = n.label.chars().take(17).collect();
+        let editing = self.edit.as_ref().filter(|e| e.node == n.id);
+        let mut extra = 0.0;
+        let cap = if editing.is_some() { 460.0 } else { 300.0 };
+        let text = match editing {
+            Some(e) => {
+                extra = 14.0; // place pour le curseur
+                e.buffer.clone()
+            }
+            None => n.label.chars().take(17).collect(),
+        };
         let title_w = ctx
             .fonts(|f| {
-                f.layout_no_wrap(label, FontId::proportional(13.0), Color32::WHITE)
+                f.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE)
                     .size()
                     .x
             });
-        let mut w = 50.0 + title_w + 18.0;
+        let mut w = 50.0 + title_w + 18.0 + extra;
         if !self.titles_only {
             let sub = node_subtitle(n, &self.doc.root_id);
             let sub_w = ctx
@@ -378,7 +426,7 @@ impl ArborApp {
                 });
             w = w.max(14.0 + sub_w + 16.0);
         }
-        w.clamp(96.0, 300.0)
+        w.clamp(96.0, cap)
     }
 
     fn node_rect_w(&self, x: f32, y: f32, w: f32) -> Rect {
@@ -621,6 +669,39 @@ impl ArborApp {
         if !self.initialized {
             self.fit(&ctx, rect);
         }
+        // Édition inline du titre : saisie clavier manuelle (Entrée valide, Échap annule).
+        let mut commit = false;
+        let mut cancel = false;
+        if let Some(edit) = self.edit.as_mut() {
+            ui.input(|i| {
+                for ev in &i.events {
+                    match ev {
+                        egui::Event::Text(t) | egui::Event::Paste(t) => {
+                            for c in t.chars().filter(|c| *c != '\n' && *c != '\r') {
+                                if edit.buffer.chars().count() < 100 {
+                                    edit.buffer.push(c);
+                                }
+                            }
+                        }
+                        egui::Event::Key { key, pressed: true, .. } => match key {
+                            Key::Enter => commit = true,
+                            Key::Escape => cancel = true,
+                            Key::Backspace => {
+                                edit.buffer.pop();
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if commit {
+            self.commit_edit();
+        } else if cancel {
+            self.edit = None;
+        }
+        let blink_on = ui.input(|i| ((i.time * 2.0) as i64) % 2 == 0);
         let (pointer, pressed, released, delta, scroll, space) = ui.input(|i| {
             (
                 i.pointer.hover_pos(),
@@ -643,6 +724,20 @@ impl ArborApp {
         }
         if hovered && pressed {
             if let Some(p) = pointer {
+                // Clic en dehors du nœud en cours d'édition : valider le titre.
+                if let Some(e) = self.edit.clone() {
+                    let inside = self
+                        .doc
+                        .find(&e.node)
+                        .map(|n| {
+                            let w = widths.get(&n.id).copied().unwrap_or(NODE_W);
+                            self.node_rect_w(n.x, n.y, w).contains(p)
+                        })
+                        .unwrap_or(false);
+                    if !inside {
+                        self.commit_edit();
+                    }
+                }
                 let mut port_clicked = false;
                 if !self.hand && !space {
                     if let Some(sel) = self.doc.find(&self.selected).cloned() {
@@ -721,7 +816,7 @@ impl ArborApp {
         }
         if response.double_clicked() {
             if let Some(p) = pointer {
-                if let Some(n) = self
+                let hit = self
                     .doc
                     .nodes
                     .iter()
@@ -729,9 +824,15 @@ impl ArborApp {
                         let w = widths.get(&n.id).copied().unwrap_or(NODE_W);
                         self.node_rect_w(n.x, n.y, w).contains(p)
                     })
-                {
+                    .cloned()
+                    .filter(|_| !self.hand);
+                self.commit_edit();
+                if let Some(n) = hit {
                     self.selected = n.id.clone();
-                    ui.memory_mut(|m| m.request_focus(egui::Id::new("node-name")));
+                    self.edit = Some(EditState {
+                        node: n.id.clone(),
+                        buffer: n.label.clone(),
+                    });
                 }
             }
         }
@@ -835,15 +936,73 @@ impl ArborApp {
                 FontId::proportional(17.0 * self.zoom),
                 c,
             );
-            let label: String = n.label.chars().take(17).collect();
             let label_dy = if compact { 23.0 } else { 27.0 };
-            painter.text(
-                r.min + Vec2::new(50.0 * self.zoom, label_dy * self.zoom),
-                Align2::LEFT_CENTER,
-                label,
-                FontId::proportional(13.0 * self.zoom),
-                Color32::from_rgb(230, 233, 241),
-            );
+            let editing_this = self
+                .edit
+                .as_ref()
+                .map(|e| e.node == n.id)
+                .unwrap_or(false);
+            if editing_this {
+                let e = self.edit.as_ref().unwrap();
+                let ly = r.min.y + label_dy * self.zoom;
+                let field = Rect::from_min_max(
+                    Pos2::new(r.left() + 44.0 * self.zoom, ly - 12.0 * self.zoom),
+                    Pos2::new(r.right() - 12.0 * self.zoom, ly + 12.0 * self.zoom),
+                );
+                painter.rect_filled(
+                    field,
+                    (5.0 * self.zoom).max(3.0),
+                    Color32::from_rgb(20, 25, 34),
+                );
+                painter.rect_stroke(
+                    field,
+                    (5.0 * self.zoom).max(3.0),
+                    Stroke::new(1.2, Color32::from_rgb(96, 106, 132)),
+                    egui::epaint::StrokeKind::Inside,
+                );
+                let font = FontId::proportional(13.0 * self.zoom);
+                let tx = field.left() + 6.0 * self.zoom;
+                if e.buffer.is_empty() {
+                    painter.text(
+                        Pos2::new(tx, ly),
+                        Align2::LEFT_CENTER,
+                        "Titre…",
+                        font,
+                        MUTED,
+                    );
+                } else {
+                    let galley = painter.layout_no_wrap(
+                        e.buffer.clone(),
+                        font,
+                        Color32::from_rgb(235, 238, 245),
+                    );
+                    let gsize = galley.size();
+                    painter.galley(
+                        Pos2::new(tx, ly - gsize.y * 0.5),
+                        galley,
+                        Color32::from_rgb(235, 238, 245),
+                    );
+                    if blink_on {
+                        let cx = tx + gsize.x + 1.5 * self.zoom;
+                        painter.line_segment(
+                            [
+                                Pos2::new(cx, ly - 8.0 * self.zoom),
+                                Pos2::new(cx, ly + 8.0 * self.zoom),
+                            ],
+                            Stroke::new(1.3, ORANGE),
+                        );
+                    }
+                }
+            } else {
+                let label: String = n.label.chars().take(17).collect();
+                painter.text(
+                    r.min + Vec2::new(50.0 * self.zoom, label_dy * self.zoom),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(13.0 * self.zoom),
+                    Color32::from_rgb(230, 233, 241),
+                );
+            }
             if !compact {
                 let subtitle = node_subtitle(n, &self.doc.root_id);
                 painter.text(
@@ -896,7 +1055,7 @@ impl ArborApp {
 
 impl eframe::App for ArborApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let typing = ctx.wants_keyboard_input();
+        let typing = ctx.wants_keyboard_input() || self.edit.is_some();
         let (undo, redo, save, import, left, right, fit, delete, help) = ctx.input(|i| {
             if typing || (i.keys_down.contains(&Key::Space) && !i.modifiers.command) {
                 (
@@ -1086,7 +1245,7 @@ impl eframe::App for ArborApp {
             self.canvas(ui);
         });
         if self.help {
-            egui::Window::new("Faites grandir vos idées.").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| { ui.set_width(360.0); ui.label("Sélectionnez un nœud, puis ajoutez un enfant à gauche ou à droite."); ui.add_space(12.0); ui.label("← / → : ajouter un enfant\nGlisser un nœud : déplacer\nGlisser le fond / Espace : déplacer le canvas\nMolette : zoomer\nF : ajuster la vue\nCtrl/Cmd Z : annuler\nCtrl/Cmd Maj Z : rétablir\nCtrl/Cmd S : exporter\nCtrl/Cmd O : importer\nSuppr : supprimer la branche"); ui.add_space(12.0); ui.label(egui::RichText::new("100 % Rust natif. Aucun moteur web, aucun Node.js.").color(PURPLE)); if ui.button("Fermer").clicked() { self.help = false; } });
+            egui::Window::new("Faites grandir vos idées.").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| { ui.set_width(360.0); ui.label("Sélectionnez un nœud, puis ajoutez un enfant à gauche ou à droite."); ui.add_space(12.0); ui.label("← / → : ajouter un enfant\nGlisser un nœud : déplacer\nDouble-clic : renommer le nœud (Entrée valide, Échap annule)\nGlisser le fond / Espace : déplacer le canvas\nMolette : zoomer\nF : ajuster la vue\nCtrl/Cmd Z : annuler\nCtrl/Cmd Maj Z : rétablir\nCtrl/Cmd S : exporter\nCtrl/Cmd O : importer\nSuppr : supprimer la branche"); ui.add_space(12.0); ui.label(egui::RichText::new("100 % Rust natif. Aucun moteur web, aucun Node.js.").color(PURPLE)); if ui.button("Fermer").clicked() { self.help = false; } });
         }
         let show_toast = !self.toast.is_empty() && self.toast_at.elapsed() < Duration::from_secs(3);
         if show_toast {
@@ -1101,7 +1260,7 @@ impl eframe::App for ArborApp {
         if self.dirty && self.changed.elapsed() > Duration::from_millis(450) {
             self.save();
         }
-        if self.drag.is_some() || self.dirty || show_toast {
+        if self.drag.is_some() || self.edit.is_some() || self.dirty || show_toast {
             ctx.request_repaint();
         }
     }

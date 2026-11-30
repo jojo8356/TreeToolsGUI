@@ -184,7 +184,7 @@ Format de fichier d'échange et de persistance :
 - ✅ **Undo / Redo** (50 niveaux, `Ctrl/Cmd+Z` / `Ctrl/Cmd+Maj+Z`) couvrant édition, suppression, déplacement, réorganisation, import
 - ✅ Recherche filtrante dans l'explorateur (remonte dans les sous-arbres)
 - ✅ 6 couleurs de nœud, liens colorés sur le chemin sélectionné
-- ✅ Double-clic pour renommer directement depuis le canvas
+- ✅ Double-clic sur un nœud : **renommage directement sur le canvas** (champ inline avec curseur clignotant, `Entrée` valide, `Échap` annule, clic ailleurs valide ; la boîte s'élargit pendant la frappe)
 - ✅ Mode **« Titres seuls »** (affichage compact épuré)
 - ✅ Bouton destructif normalisé (rouge plein, poubelle, texte blanc)
 - ✅ Toasts de notification temporaires, autosave silencieuse, statut « Enregistré localement »
