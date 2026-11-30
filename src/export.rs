@@ -241,8 +241,8 @@ pub fn export_image(
             let hex = format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
             if let Some(icon_pixmap) = icons::render_pixmap(name, &hex, px) {
                 pixmap.draw_pixmap(
-                    (icx - f32::from(px) / 2.0).round() as i32,
-                    (icy - f32::from(px) / 2.0).round() as i32,
+                    (icx - px as f32 / 2.0).round() as i32,
+                    (icy - px as f32 / 2.0).round() as i32,
                     icon_pixmap.as_ref(),
                     &PixmapPaint::default(),
                     Transform::identity(),
