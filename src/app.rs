@@ -193,6 +193,7 @@ impl ArborApp {
             hand: false,
             help: false,
             show_description: true,
+            titles_only: false,
             dirty: false,
             changed: Instant::now(),
             toast: String::new(),
