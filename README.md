@@ -65,3 +65,15 @@ cargo test
 - `src/app.rs` : canvas, interactions, panneaux et sauvegarde.
 
 Les dépendances Rust sont gérées exclusivement par Cargo. Le dossier `native/` est indépendant du projet React utilisé pour la prévisualisation web.
+
+## Exporter une image sans ouvrir l'interface (CLI)
+
+Tout argument au lancement déclenche le mode CLI : le JSON est validé et rendu en image directement.
+
+```sh
+arbor-native --export mon-arbre.json                       # PNG « optimale » → mon-arbre.png
+arbor-native mon-arbre.json --format jpg --qualite max     # JPG haute qualité
+arbor-native mon-arbre.json --titres-seuls --out fiche.png # fiche compacte (cours)
+```
+
+Options : `--format png|jpg`, `--qualite optimale|max`, `--out <fichier>`, `--titres-seuls`, `--icones`, `--help`.

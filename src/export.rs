@@ -63,6 +63,13 @@ pub struct ImgOptions {
     pub quality: ImgQuality,
 }
 
+/// Résultat d'un export image : octets encodés + dimensions en pixels.
+pub struct ExportedImage {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Rend l'arbre et encode l'image. `titles_only` / `show_icons` reflètent les
 /// réglages d'affichage de l'application pour un rendu fidèle.
 pub fn export_image(
@@ -70,7 +77,7 @@ pub fn export_image(
     titles_only: bool,
     show_icons: bool,
     opts: &ImgOptions,
-) -> Result<Vec<u8>, String> {
+) -> Result<ExportedImage, String> {
     let font = FontRef::try_from_slice(FONT_BYTES).map_err(|e| format!("police : {e}"))?;
     let node_h = if titles_only { theme::NODE_H_COMPACT } else { theme::NODE_H };
 
@@ -220,7 +227,11 @@ pub fn export_image(
             .write_image(&r.px, img_w as u32, img_h as u32, ExtendedColorType::Rgb8)
             .map_err(|e| format!("JPG : {e}"))?,
     }
-    Ok(out)
+    Ok(ExportedImage {
+        bytes: out,
+        width: img_w as u32,
+        height: img_h as u32,
+    })
 }
 
 fn node_subtitle_text(n: &Node, root_id: &str) -> String {

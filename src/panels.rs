@@ -431,8 +431,13 @@ impl ArborApp {
             quality: self.img_quality,
         };
         match export::export_image(&self.doc, self.titles_only, self.show_icons, &opts) {
-            Ok(bytes) => match std::fs::write(&path, bytes) {
-                Ok(_) => self.notify(&format!("Image exportée : {}", path.display())),
+            Ok(img) => match std::fs::write(&path, &img.bytes) {
+                Ok(_) => self.notify(&format!(
+                    "Image exportée : {} ({} × {} px)",
+                    path.display(),
+                    img.width,
+                    img.height
+                )),
                 Err(e) => self.notify(&format!("Écriture impossible : {e}")),
             },
             Err(e) => self.notify(&format!("Échec de l'export : {e}")),

@@ -2,6 +2,7 @@
 
 mod app;
 mod canvas;
+mod cli;
 mod export;
 mod icons;
 mod panels;
@@ -12,6 +13,22 @@ mod widgets;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Mode CLI : tout argument => export image sans interface.
+    // Ex. : arbor-native --export mon-arbre.json --format jpg --qualite max
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return match cli::run(&args) {
+            Ok(message) => {
+                println!("{message}");
+                Ok(())
+            }
+            Err(message) => {
+                eprintln!("Erreur : {message}");
+                std::process::exit(1);
+            }
+        };
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Arbor — Éditeur d’arbres")

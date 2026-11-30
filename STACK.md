@@ -89,15 +89,16 @@ Le `strip = true` + `codegen-units = 1` + LTO donnent un binaire unique, petit e
 
 ```
 src/
-├── main.rs     (40 lignes)   Point d'entrée, fenêtre, thème sombre
+├── main.rs     (55 lignes)   Point d'entrée, mode CLI, fenêtre, thème sombre
+├── cli.rs      (~110 lignes) Export image en ligne de commande
 ├── app.rs     (~460 lignes)  État ArborApp + logique métier + orchestration
-├── canvas.rs  (~560 lignes)  Canvas interactif + barre d'outils
-├── panels.rs  (~470 lignes)  Panneaux latéraux, en-tête, fenêtres
+├── canvas.rs  (~600 lignes)  Canvas interactif + barre d'outils
+├── panels.rs  (~480 lignes)  Panneaux latéraux, en-tête, fenêtres
 ├── widgets.rs (~200 lignes)  Switch, boutons à icône, bouton destructif
 ├── icons.rs   (~330 lignes)  Icônes Lucide : parseur SVG-path + rendu vectoriel
 ├── icons/
 │   └── data.rs              Données de paths SVG générées (25 icônes)
-├── export.rs  (~420 lignes)  Export image : rasteriseur logiciel + PNG/JPG
+├── export.rs  (~430 lignes)  Export image : rasteriseur logiciel + PNG/JPG
 ├── theme.rs   (~60 lignes)   Palette et constantes visuelles
 └── tree.rs    (~440 lignes)  Modèle de données, règles, layout, tests
 
@@ -246,6 +247,37 @@ cargo run --release          # production (LTO)
 cargo run                    # dev (compile plus vite)
 cargo test                   # 5 tests unitaires du modèle
 ```
+
+### Export image en ligne de commande (sans interface)
+
+Tout argument déclenche le **mode CLI** : le JSON est chargé, validé, rendu et
+encodé sans ouvrir de fenêtre — idéal pour générer des planches en lot ou depuis
+un script.
+
+```sh
+# PNG « optimale » → cours.png
+arbor-native --export cours.json
+
+# JPG haute qualité avec nom de sortie
+arbor-native cours.json --format jpg --qualite max --out planche.jpg
+
+# Fiche compacte pour les cours (sans descriptions ni sous-titres)
+arbor-native cours.json --titres-seuls --out fiche.png
+```
+
+| Option | Valeurs | Défaut |
+|---|---|---|
+| `--export`, `-e` / argument nu | fichier JSON Arbor | requis |
+| `--format`, `-f` | `png` \| `jpg` | `png` |
+| `--qualite`, `-q` | `optimale` \| `max` | `optimale` |
+| `--out`, `-o` | chemin de sortie | `<arbre>.<ext>` |
+| `--titres-seuls` | drapeau | désactivé |
+| `--icones` | drapeau | désactivé |
+| `--help`, `-h` | drapeau | — |
+
+Code de sortie : 0 si l'image est écrite, 1 sinon (message sur stderr). Note : sur
+Windows, l'exécutable release est sans console (sous-système `windows`) — le
+fichier est créé silencieusement ; sous Linux/macOS la sortie s'affiche normalement.
 
 | Plateforme | Binaire |
 |---|---|
