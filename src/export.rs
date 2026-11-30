@@ -15,7 +15,8 @@ use ab_glyph::{FontRef, Glyph, GlyphId, Point, PxScaleFont, ScaleFont as _};
 use eframe::egui::Color32;
 use image::{ExtendedColorType, ImageEncoder};
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
+    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Stroke,
+    Transform,
 };
 
 /// Police embarquée : exactement celle qu'egui utilise pour l'interface
@@ -234,25 +235,19 @@ pub fn export_image(
             } else {
                 icons::map_icon(&n.icon)
             };
-            let k = 17.0 * s / 24.0;
-            for sub in icons::polylines(name) {
-                if sub.len() < 2 {
-                    continue;
-                }
-                let mut pb = PathBuilder::new();
-                pb.move_to(icx + (sub[0].0 - 12.0) * k, icy + (sub[0].1 - 12.0) * k);
-                for (x, y) in &sub[1..] {
-                    pb.line_to(icx + (x - 12.0) * k, icy + (y - 12.0) * k);
-                }
-                if let Some(path) = pb.finish() {
-                    pixmap.stroke_path(
-                        &path,
-                        &paint(c, 255),
-                        &stroke(2.0 * k),
-                        Transform::identity(),
-                        None,
-                    );
-                }
+            // Icône vectorielle réelle : le SVG Lucide est rastérisé par usvg +
+            // tiny-skia à la taille exacte du rendu (courbes et caps ronds).
+            let px = ((17.0 * s).round() as u32).max(1);
+            let hex = format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+            if let Some(icon_pixmap) = icons::render_pixmap(name, &hex, px) {
+                pixmap.draw_pixmap(
+                    (icx - f32::from(px) / 2.0).round() as i32,
+                    (icy - f32::from(px) / 2.0).round() as i32,
+                    icon_pixmap.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
             }
         }
 

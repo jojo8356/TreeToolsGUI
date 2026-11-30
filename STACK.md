@@ -65,6 +65,7 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 |---|---|---|
 | [`clap`](https://docs.rs/clap/4) | 4.6 | Gestion des arguments CLI (API **derive**) : le standard des plus grands projets Rust — `--help`/`--version` générés, validation, suggestions d'erreurs |
 | [`tiny-skia`](https://docs.rs/tiny-skia/0.11) | 0.11.4 | Rastérisation vectorielle de l'export image : le moteur de rendu de resvg (antialiasing, traits à caps ronds, courbes de Bézier) — features `std` + `simd` uniquement |
+| [`usvg`](https://docs.rs/usvg/0.45.1) | 0.45.1 | Parseur SVG officiel de resvg : interprète les **vrais fichiers Lucide** (shapes, arcs, cubiques, héritage stroke) — `default-features = false` (pas de rendu de texte) |
 | [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON et image) |
 | [`directories`](https://docs.rs/directories/6.0.0) | 6.0.0 | Chemin de données conforme à la plateforme (XDG / `%APPDATA%` / `Application Support`) |
 | [`image`](https://docs.rs/image/0.25) | 0.25.10 | Encodage PNG / JPG de l'export image (features `png` + `jpeg` uniquement) |
@@ -97,9 +98,7 @@ src/
 ├── canvas.rs  (~600 lignes)  Canvas interactif + barre d'outils
 ├── panels.rs  (~480 lignes)  Panneaux latéraux, en-tête, fenêtres
 ├── widgets.rs (~200 lignes)  Switch, boutons à icône, bouton destructif
-├── icons.rs   (~330 lignes)  Icônes Lucide : parseur SVG-path + rendu vectoriel
-├── icons/
-│   └── data.rs              Données de paths SVG générées (25 icônes)
+├── icons.rs   (~200 lignes)  Icônes Lucide : SVG officiels embarqués + rendu usvg/tiny-skia
 ├── export.rs  (~430 lignes)  Export image : rasteriseur logiciel + PNG/JPG
 ├── theme.rs   (~60 lignes)   Palette et constantes visuelles
 └── tree.rs    (~440 lignes)  Modèle de données, règles, layout, tests
@@ -125,7 +124,7 @@ Les implémentations `impl ArborApp` sont réparties entre `app.rs` (état + orc
 | `canvas.rs` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi **auto-ajusté au texte**, icône Lucide dans sa tuile colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné, édition inline du titre |
 | `panels.rs` | En-tête (logo, actions), barre de statut, explorateur (recherche filtrante + arborescence), propriétés (nom, description, couleurs, hiérarchie, suppression), fenêtre d'aide, **dialogue d'export image** |
 | `widgets.rs` | Widgets dessinés à la main : **switch iOS-style** animé (`animate_value_with_time`), **boutons à icône vectorielle**, **bouton destructif** (fond rouge, texte blanc, poubelle) |
-| `icons.rs` | Icônes **Lucide v0.265.0** embarquées : données de path SVG (`icons/data.rs`), parseur M/L/H/V/C/S/Q/T/A/Z, rendu vectoriel egui — aucune dépendance aux polices émojis du système |
+| `icons.rs` | Icônes **Lucide v0.265.0 officielles** : les 25 fichiers SVG du dépôt lucide sont embarqués **tels quels** (`include_str!`, licence ISC) dans `assets/lucide/` et interprétés par **usvg** (parseur de resvg). À l'écran : rastérisation une fois en blanc (64 px, mipmaps) puis teinte egui ; à l'export : re-rastérisation à la taille exacte avec la couleur réelle. Courbes, arcs et caps ronds réels — aucun tokeniseur ni approximation maison |
 | `export.rs` | **Export image 100 % logiciel** : bounds calculés, rastérisation **tiny-skia** (moteur resvg — antialiasing, traits caps ronds, Bézier natifs), texte rasterisé avec ab_glyph (Ubuntu-Light), encodage PNG / JPG |
 | `fit()` | Recadrage automatique de la vue sur l'arbre (touche `F` / bouton « Ajuster ») |
 | Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer sur le canvas (Entrée valide, Échap annule) |
@@ -302,6 +301,7 @@ fichier est créé silencieusement ; sous Linux/macOS la sortie s'affiche normal
 | **Widgets custom** (switch, bouton destructif) | egui 0.31 n'a pas de `Switch` natif (arrive en 0.32) ; un bouton destructif suit les conventions des design systems (rouge réservé aux actions destructives, texte blanc pour le contraste, icône poubelle) |
 | **clap 4 (API derive) pour le CLI** | Le choix des plus grands projets Rust (cargo, ripgrep, bat, fd) : `--help`/`--version` auto, validation typée, suggestions d'erreurs ; ajouter une option = ajouter un champ — scale sans effort, sous-commandes possibles ensuite |
 | **tiny-skia pour l'export image** | Le « PIL ImageDraw » de Rust : moteur éprouvé de resvg (antialiasing de haut niveau, caps/joints ronds natifs, Bézier natifs) à la place d'un rasteriseur SDF maison ; `image` reste pour l'encodage PNG/JPG |
+| **usvg pour les icônes** | Les vrais SVG Lucide interprétés par le parseur SVG de référence (resvg) : zéro conversion maison, les arcs/cubiques/caps sont exacts par construction ; usvg et tiny-skia partagent `tiny-skia-path` (0.11.4) donc les paths se passent directement |
 | **JSON comme format** | Format lisible, importable/exportable, réutilisable dans d'autres outils ; validation stricte au chargement |
 | **Autosave débouncée** | Zéro bouton « sauvegarder », zéro perte (450 ms après la dernière modification) |
 | **Undo par snapshots clonés** | Simple et sûr pour ≤ 1000 nœuds ; coût mémoire négligeable |
