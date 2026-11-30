@@ -1,7 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod canvas;
+mod export;
+mod icons;
+mod panels;
+mod theme;
 mod tree;
+mod widgets;
 
 use eframe::egui;
 

@@ -40,6 +40,7 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 | [`eframe`](https://docs.rs/eframe/0.31.1) | 0.31.1 | Framework applicatif egui : boucle d'événements, viewport natif, intégration plateforme. Features activées : `glow`, `default_fonts`, `wayland`, `x11` (default-features désactivées pour alléger) |
 | [`egui`](https://docs.rs/egui/0.31.1) | 0.31.1 | GUI immediate mode : panneaux, widgets, layout, gestion des entrées |
 | [`epaint`](https://docs.rs/epaint/0.31.1) | 0.31.1 | Tessellation et primitives de peinture (rectangles arrondis, courbes de Bézier, galley de texte) |
+| [`ab_glyph`](https://docs.rs/ab_glyph) | 0.2.32 | Rastérisation des polices pour l'export image (même police qu'egui) |
 
 ### Rendu graphique
 
@@ -58,12 +59,13 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 | [`serde_json`](https://docs.rs/serde_json) | 1.0.154 | Lecture/écriture des documents `.json` + sauvegarde auto |
 | [`uuid`](https://docs.rs/uuid) | 1.29.3 | Génération des identifiants de nœuds (feature `v4`) |
 
-### Intégration bureau
+### Intégration bureau et export
 
 | Crate | Version | Rôle |
 |---|---|---|
-| [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON) |
+| [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON et image) |
 | [`directories`](https://docs.rs/directories/6.0.0) | 6.0.0 | Chemin de données conforme à la plateforme (XDG / `%APPDATA%` / `Application Support`) |
+| [`image`](https://docs.rs/image/0.25) | 0.25.10 | Encodage PNG / JPG de l'export image (features `png` + `jpeg` uniquement) |
 
 > **Aucune dépendance réseau, aucun moteur JS, aucune embed DB** : tout le state est en mémoire, persisté dans un unique fichier JSON.
 
@@ -83,14 +85,27 @@ Le `strip = true` + `codegen-units = 1` + LTO donnent un binaire unique, petit e
 
 ---
 
-## 4. Architecture du code (~1 530 lignes)
+## 4. Architecture du code (~2 300 lignes, 10 fichiers)
 
 ```
 src/
-├── main.rs   (32 lignes)   Point d'entrée
-├── app.rs   (~1 060 lignes) Toute l'UI + interactions
-└── tree.rs   (~440 lignes)  Modèle, règles, layout, tests
+├── main.rs     (40 lignes)   Point d'entrée, fenêtre, thème sombre
+├── app.rs     (~460 lignes)  État ArborApp + logique métier + orchestration
+├── canvas.rs  (~560 lignes)  Canvas interactif + barre d'outils
+├── panels.rs  (~470 lignes)  Panneaux latéraux, en-tête, fenêtres
+├── widgets.rs (~200 lignes)  Switch, boutons à icône, bouton destructif
+├── icons.rs   (~330 lignes)  Icônes Lucide : parseur SVG-path + rendu vectoriel
+├── icons/
+│   └── data.rs              Données de paths SVG générées (25 icônes)
+├── export.rs  (~420 lignes)  Export image : rasteriseur logiciel + PNG/JPG
+├── theme.rs   (~60 lignes)   Palette et constantes visuelles
+└── tree.rs    (~440 lignes)  Modèle de données, règles, layout, tests
+
+assets/
+└── Ubuntu-Light.ttf         Police d'export (identique à egui, licence UFL 1.0)
 ```
+
+Les implémentations `impl ArborApp` sont réparties entre `app.rs` (état + orchestration), `canvas.rs` (zone de dessin) et `panels.rs` (panneaux) — autorisé au sein d'une même crate, les champs sont `pub(crate)`.
 
 ### `main.rs` — point d'entrée
 - Crée la fenêtre native **1440 × 900** (min 900 × 620) titrée « Arbor — Éditeur d'arbres » via `eframe::run_native`.
@@ -103,20 +118,20 @@ src/
 
 | Bloc | Contenu |
 |---|---|
-| `ArborApp` | État global : document, nœud sélectionné, pan/zoom, historique undo/redo (50 pas), recherche, options d'affichage, autosave |
-| `explorer()` | Panneau gauche : recherche filtrante récursive + arborescence cliquable |
-| `inspector()` | Panneau droit « Propriétés » : nom, description, couleur, ajout gauche/droite, hiérarchie (parent/enfants), suppression |
-| `canvas()` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi **auto-ajusté au texte**, icône colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné |
-| `switch_ui()` | Widget **interrupteur iOS-style** dessiné à la main : piste arrondie, curseur animé (`animate_value_with_time`), états survol/clic. Utilisé pour « Titres seuls » (barre d'outils) et « Description » (panneau propriétés) |
-| `danger_button()` | Bouton **destructif** dessiné à la main : fond rouge plein (`#C53E47`), texte blanc (contraste maximal), icône poubelle, pleine largeur, états survol `#D74851` / clic `#A52F38`, grisé si racine sélectionnée |
-| `draw_trash_icon()` | Icône poubelle en primitives vectorielles (`Painter::line` / `rect_stroke`) — nette à toutes les résolutions, indépendante des polices emoji |
+| `ArborApp` (`app.rs`) | État global : document, nœud sélectionné, pan/zoom, historique undo/redo (50 pas), recherche, options d'affichage, autosave |
+| `canvas.rs` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi **auto-ajusté au texte**, icône Lucide dans sa tuile colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné, édition inline du titre |
+| `panels.rs` | En-tête (logo, actions), barre de statut, explorateur (recherche filtrante + arborescence), propriétés (nom, description, couleurs, hiérarchie, suppression), fenêtre d'aide, **dialogue d'export image** |
+| `widgets.rs` | Widgets dessinés à la main : **switch iOS-style** animé (`animate_value_with_time`), **boutons à icône vectorielle**, **bouton destructif** (fond rouge, texte blanc, poubelle) |
+| `icons.rs` | Icônes **Lucide v0.265.0** embarquées : données de path SVG (`icons/data.rs`), parseur M/L/H/V/C/S/Q/T/A/Z, rendu vectoriel egui — aucune dépendance aux polices émojis du système |
+| `export.rs` | **Export image 100 % logiciel** : bounds calculés, formes antialiasées par champ de distance (SDF), liens Bézier en capsules, texte rasterisé avec ab_glyph (Ubuntu-Light), encodage PNG / JPG |
 | `fit()` | Recadrage automatique de la vue sur l'arbre (touche `F` / bouton « Ajuster ») |
-| Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer (focus auto sur le champ nom) |
+| Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer sur le canvas (Entrée valide, Échap annule) |
 
-**Barre d'outils du canvas** : Sélection / Déplacer, + Gauche / + Droite, undo / redo, zoom %, switch **« Titres seuls »**, case « Grille », Réorganiser, Ajuster.
+**Barre d'outils du canvas** : Sélection / Déplacer (icônes Lucide), Gauche / Droite, undo / redo, zoom %, switches **« Titres seuls »**, **« Icônes »**, **« Grille »**, Réorganiser, Ajuster.
 
 **Modes d'affichage** :
 - *Titres seuls* (switch général) : compacte les nœuds (hauteur 76 → 46), masque sous-titres et descriptions — idéal pour des supports de cours épurés ;
+- *Icônes* (switch) : affiche/masque les icônes dans les tuiles des nœuds (masquées par défaut pour des boîtes compactes) ;
 - *Description* (switch local du panneau) : affiche/masque l'éditeur de description indépendamment.
 
 ### `tree.rs` — modèle & règles
@@ -186,7 +201,10 @@ Format de fichier d'échange et de persistance :
 - ✅ 6 couleurs de nœud, liens colorés sur le chemin sélectionné
 - ✅ Double-clic sur un nœud : **renommage directement sur le canvas** (champ inline avec curseur clignotant, `Entrée` valide, `Échap` annule, clic ailleurs valide ; la boîte s'élargit pendant la frappe)
 - ✅ Mode **« Titres seuls »** (affichage compact épuré)
-- ✅ Bouton destructif normalisé (rouge plein, poubelle, texte blanc)
+- ✅ Switch **« Icônes »** : masque les icônes des nœuds pour des boîtes minimales
+- ✅ **Icônes vectorielles Lucide** partout (barre d'outils, nœuds, boutons) — aucun glyphe de police émoji, rendu identique sur toutes les machines
+- ✅ **Export en image** : PNG (sans perte) ou JPG, qualité Optimale (1×) ou Haute qualité (2×, JPG quasi sans compression), rendu logiciel déterministe
+- ✅ Bouton destructif normalisé (rouge plein, poubelle Lucide, texte blanc)
 - ✅ Toasts de notification temporaires, autosave silencieuse, statut « Enregistré localement »
 - ✅ Fenêtre d'aide (`H`)
 
@@ -257,7 +275,7 @@ cargo test                   # 5 tests unitaires du modèle
 - ≤ 1 000 nœuds par document (garde-fou de `validate()`).
 - Un seul document ouvert à la fois (onglets multi-documents à prévoir).
 - État d'affichage (grille, titres seuls, zoom) non persisté entre les sessions.
-- Pistes envisageables : migration egui 0.32+ (widget `Switch` natif), export image/PNG (`egui_skia` ou rendu logiciel), ouverture multi-fichiers récents, thème clair.
+- Pistes envisageables : migration egui 0.32+ (widget `Switch` natif), ouverture multi-fichiers récents, thème clair, export SVG.
 
 ---
 
