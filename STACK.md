@@ -129,7 +129,7 @@ Les implémentations `impl ArborApp` sont réparties entre `app.rs` (état + orc
 | `fit()` | Recadrage automatique de la vue sur l'arbre (touche `F` / bouton « Ajuster ») |
 | Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer sur le canvas (Entrée valide, Échap annule) |
 
-**Barre d'outils du canvas** : Sélection / Déplacer (icônes Lucide), Gauche / Droite, undo / redo, zoom %, switches **« Titres seuls »**, **« Icônes »**, **« Grille »**, Réorganiser, Ajuster.
+**Barre d'outils du canvas** : Sélection / Déplacer (icônes Lucide), Gauche / Droite, undo / redo, zoom %, switches **« Titres seuls »**, **« Icônes »**, **« Grille »**, **« Bulles »**, Réorganiser, Ajuster.
 
 **Modes d'affichage** :
 - *Titres seuls* (switch général) : compacte les nœuds (hauteur 76 → 46), masque sous-titres et descriptions — idéal pour des supports de cours épurés ;
@@ -204,6 +204,7 @@ Format de fichier d'échange et de persistance :
 - ✅ Double-clic sur un nœud : **renommage directement sur le canvas** (champ inline avec curseur clignotant, `Entrée` valide, `Échap` annule, clic ailleurs valide ; la boîte s'élargit pendant la frappe)
 - ✅ Mode **« Titres seuls »** (affichage compact épuré)
 - ✅ Switch **« Icônes »** : masque les icônes des nœuds pour des boîtes minimales
+- ✅ Switch **« Bulles »** : affichage classique d'arbre binaire — cercles (titre centré dedans, sous-titre dessous) reliés par des segments droits, couleur par parent conservée ; ports « + », clics, drag et édition inline fonctionnent sur le cercle
 - ✅ **Icônes vectorielles Lucide** partout (barre d'outils, nœuds, boutons) — aucun glyphe de police émoji, rendu identique sur toutes les machines
 - ✅ **Export en image** : PNG (sans perte) ou JPG, qualité Optimale (1×) ou Haute qualité (2×, JPG quasi sans compression), rendu logiciel déterministe
 - ✅ Bouton destructif normalisé (rouge plein, poubelle Lucide, texte blanc)

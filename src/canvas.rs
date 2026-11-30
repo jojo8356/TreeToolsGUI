@@ -59,6 +59,13 @@ impl ArborApp {
                     );
                     switch_with_label(
                         ui,
+                        &mut self.bubbles,
+                        egui::Id::new("bubbles-switch"),
+                        "Bulles",
+                        "Affichage classique d'arbre binaire : cercles reliés par des lignes droites",
+                    );
+                    switch_with_label(
+                        ui,
                         &mut self.show_icons,
                         egui::Id::new("show-icons-switch"),
                         "Icônes",
@@ -176,7 +183,7 @@ impl ArborApp {
                         .find(&e.node)
                         .map(|n| {
                             let w = widths.get(&n.id).copied().unwrap_or(theme::NODE_W);
-                            self.node_rect_w(n.x, n.y, w).contains(p)
+                            self.node_hit_rect(n.x, n.y, w).contains(p)
                         })
                         .unwrap_or(false);
                     if !inside {
@@ -187,7 +194,7 @@ impl ArborApp {
                 if !self.hand && !space {
                     if let Some(sel) = self.doc.find(&self.selected).cloned() {
                         let sw = widths.get(&sel.id).copied().unwrap_or(theme::NODE_W);
-                        let r = self.node_rect_w(sel.x, sel.y, sw);
+                        let r = self.node_hit_rect(sel.x, sel.y, sw);
                         let port_radius = (11.0 * self.zoom).max(9.0);
                         let left_port = Pos2::new(r.left(), r.center().y);
                         let right_port = Pos2::new(r.right(), r.center().y);
@@ -208,7 +215,7 @@ impl ArborApp {
                         .rev()
                         .find(|n| {
                             let w = widths.get(&n.id).copied().unwrap_or(theme::NODE_W);
-                            self.node_rect_w(n.x, n.y, w).contains(p)
+                            self.node_hit_rect(n.x, n.y, w).contains(p)
                         })
                         .cloned();
                     if let Some(n) = hit.filter(|_| !self.hand && !space) {
@@ -267,7 +274,7 @@ impl ArborApp {
                     .iter()
                     .find(|n| {
                         let w = widths.get(&n.id).copied().unwrap_or(theme::NODE_W);
-                        self.node_rect_w(n.x, n.y, w).contains(p)
+                        self.node_hit_rect(n.x, n.y, w).contains(p)
                     })
                     .cloned()
                     .filter(|_| !self.hand);
@@ -299,6 +306,24 @@ impl ArborApp {
         for n in &self.doc.nodes {
             for child in n.children() {
                 if let Some(c) = self.doc.find(child) {
+                    // Mode « Bulles » : segment droit centre-à-centre — les
+                    // cercles opaques dessinés après recouvrent les extrémités.
+                    if self.bubbles {
+                        let a = self.world(n.x, n.y);
+                        let b = self.world(c.x, c.y);
+                        let base = theme::color(&n.color);
+                        let on_path = n.id == self.selected || c.id == self.selected;
+                        let main_c = if on_path {
+                            base
+                        } else {
+                            base.gamma_multiply(0.62)
+                        };
+                        painter.line_segment(
+                            [a, b],
+                            Stroke::new(if on_path { 2.0_f32 } else { 1.4_f32 }, main_c),
+                        );
+                        continue;
+                    }
                     let a = self.world(n.x, n.y + node_h / 2.0);
                     let b = self.world(c.x, c.y - node_h / 2.0);
                     let control = ((b.y - a.y) * 0.6).max(35.0);
@@ -362,6 +387,108 @@ impl ArborApp {
             let r = self.node_rect_w(n.x, n.y, w);
             let selected = n.id == self.selected;
             let c = theme::color(&n.color);
+            // ----- Mode « Bulles » : cercle + titre dedans, sous-titre dessous.
+            if self.bubbles {
+                let rb = self.bubble_r();
+                let center = self.world(n.x, n.y);
+                painter.circle_filled(
+                    center + Vec2::splat(1.5 * self.zoom),
+                    rb,
+                    Color32::from_black_alpha(45),
+                );
+                painter.circle_filled(
+                    center,
+                    rb,
+                    if selected {
+                        theme::NODE_FILL_SELECTED
+                    } else {
+                        theme::NODE_FILL
+                    },
+                );
+                painter.circle_stroke(
+                    center,
+                    rb,
+                    Stroke::new(
+                        if selected { 1.8_f32 } else { 1.0_f32 },
+                        if selected || n.id == self.doc.root_id {
+                            c
+                        } else {
+                            theme::NODE_STROKE
+                        },
+                    ),
+                );
+                let editing_this = self
+                    .edit
+                    .as_ref()
+                    .map(|e| e.node == n.id)
+                    .unwrap_or(false);
+                let label: String = n.label.chars().take(4).collect();
+                let font = FontId::proportional(
+                    (if label.chars().count() <= 2 { 13.0 } else { 10.0 }) * self.zoom,
+                );
+                if editing_this {
+                    let e = self.edit.as_ref().unwrap();
+                    if e.buffer.is_empty() {
+                        painter.text(center, Align2::CENTER_CENTER, "Titre…", font, theme::MUTED);
+                    } else {
+                        let galley =
+                            painter.layout_no_wrap(e.buffer.clone(), font, theme::TEXT_EDIT);
+                        let gsize = galley.size();
+                        painter.galley(center - gsize * 0.5, galley, theme::TEXT_EDIT);
+                        if blink_on {
+                            let cx = center.x + gsize.x * 0.5 + 2.0 * self.zoom;
+                            painter.line_segment(
+                                [
+                                    Pos2::new(cx, center.y - 7.0 * self.zoom),
+                                    Pos2::new(cx, center.y + 7.0 * self.zoom),
+                                ],
+                                Stroke::new(1.3_f32, theme::ORANGE),
+                            );
+                        }
+                    }
+                } else {
+                    painter.text(center, Align2::CENTER_CENTER, label, font, theme::TEXT);
+                }
+                if !compact {
+                    let subtitle = node_subtitle(n, &self.doc.root_id);
+                    let sub: String = subtitle.chars().take(16).collect();
+                    painter.text(
+                        Pos2::new(center.x, center.y + rb + 10.0 * self.zoom),
+                        Align2::CENTER_TOP,
+                        sub,
+                        FontId::proportional(10.0 * self.zoom),
+                        theme::MUTED,
+                    );
+                }
+                if n.id == self.doc.root_id {
+                    painter.text(
+                        Pos2::new(center.x, center.y - rb - 12.0 * self.zoom),
+                        Align2::CENTER_BOTTOM,
+                        "RACINE",
+                        FontId::proportional(9.0),
+                        theme::PURPLE,
+                    );
+                }
+                if selected {
+                    let port_r = (10.0 * self.zoom).max(8.0);
+                    for port in [
+                        Pos2::new(center.x - rb, center.y),
+                        Pos2::new(center.x + rb, center.y),
+                    ] {
+                        painter.circle_filled(port, port_r, theme::PORT_BG);
+                        painter.circle_stroke(port, port_r, Stroke::new(1.4_f32, c));
+                        icons::draw(
+                            &painter,
+                            port,
+                            (13.0 * self.zoom).max(11.0),
+                            c,
+                            "plus",
+                        );
+                    }
+                }
+                continue;
+            }
+            // ----- Mode standard : boîtes rectangulaires adaptatives.
             painter.rect_filled(r.expand(3.0), 11.0, Color32::from_black_alpha(45));
             painter.rect_filled(
                 r,

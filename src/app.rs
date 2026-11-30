@@ -44,6 +44,7 @@ pub struct ArborApp {
     pub(crate) show_description: bool,
     pub(crate) titles_only: bool,
     pub(crate) show_icons: bool,
+    pub(crate) bubbles: bool,
     pub(crate) img_dialog: bool,
     pub(crate) img_format: export::ImgFormat,
     pub(crate) img_quality: export::ImgQuality,
@@ -86,6 +87,7 @@ impl ArborApp {
             titles_only: false,
             // Les icônes des nœuds sont masquées par défaut : boîtes compactes.
             show_icons: false,
+            bubbles: false,
             img_dialog: false,
             img_format: export::ImgFormat::Png,
             img_quality: export::ImgQuality::Optimale,
@@ -327,6 +329,21 @@ impl ArborApp {
             self.world(x, y),
             Vec2::new(w * self.zoom, self.node_h() * self.zoom),
         )
+    }
+
+    /// Rayon (px écran) du cercle en mode « Bulles ».
+    pub(crate) fn bubble_r(&self) -> f32 {
+        17.0 * self.zoom
+    }
+
+    /// Rect d'interaction d'un nœud : la boîte rectangulaire standard, ou le
+    /// carré englobant le cercle en mode « Bulles » (clics, ports, double-clic).
+    pub(crate) fn node_hit_rect(&self, x: f32, y: f32, w: f32) -> Rect {
+        if self.bubbles {
+            Rect::from_center_size(self.world(x, y), Vec2::splat(2.0 * self.bubble_r()))
+        } else {
+            self.node_rect_w(x, y, w)
+        }
     }
 }
 
