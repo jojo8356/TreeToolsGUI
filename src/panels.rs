@@ -310,12 +310,26 @@ impl ArborApp {
             }
         }
         ui.label(egui::RichText::new("Nœuds enfants").size(10.0).color(theme::MUTED));
-        for child in n.children() {
-            if let Some(c) = self.doc.find(child).cloned() {
-                if ui.button(&c.label).clicked() {
-                    self.selected = c.id;
+        for (side, child) in [
+            ("Gauche", n.left.as_deref()),
+            ("Droite", n.right.as_deref()),
+        ] {
+            let child = child
+                .and_then(|id| self.doc.find(id))
+                .map(|c| (c.id.clone(), c.label.clone()));
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(side).size(10.0).color(theme::MUTED));
+                match child {
+                    Some((id, label)) => {
+                        if ui.button(label).clicked() {
+                            self.selected = id;
+                        }
+                    }
+                    None => {
+                        ui.label(egui::RichText::new("— vide").size(10.0).color(theme::MUTED));
+                    }
                 }
-            }
+            });
         }
         ui.add_space(20.0);
         ui.separator();
