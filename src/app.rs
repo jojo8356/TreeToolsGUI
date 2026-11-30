@@ -1,7 +1,8 @@
-use crate::tree::Document;
+use crate::tree::{Document, Node};
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Key, Layout, Pos2, Rect, Sense, Stroke, Vec2,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -134,6 +135,17 @@ fn danger_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response
         fg,
     );
     response
+}
+
+/// Sous-titre affiché sous le titre d'un nœud (hors mode « titres seuls »).
+fn node_subtitle(n: &Node, root_id: &str) -> String {
+    if n.id == root_id {
+        "Le point de départ".into()
+    } else if n.children().is_empty() {
+        "Nœud feuille".into()
+    } else {
+        format!("{} nœud(s) enfant(s)", n.children().len())
+    }
 }
 
 struct Drag {
@@ -301,18 +313,19 @@ impl ArborApp {
             self.notify("Fichier invalide : importez un arbre Arbor au format JSON.");
         }
     }
-    fn fit(&mut self, rect: Rect) {
+    fn fit(&mut self, ctx: &egui::Context, rect: Rect) {
+        let half_w = |n: &Node| self.node_w(ctx, n) / 2.0;
         let min_x = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.x - NODE_W / 2.0)
+            .map(|n| n.x - half_w(n))
             .fold(f32::INFINITY, f32::min);
         let max_x = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.x + NODE_W / 2.0)
+            .map(|n| n.x + half_w(n))
             .fold(f32::NEG_INFINITY, f32::max);
         let half_h = self.node_h() / 2.0;
         let min_y = self
@@ -343,10 +356,35 @@ impl ArborApp {
     fn node_h(&self) -> f32 {
         if self.titles_only { 46.0 } else { NODE_H }
     }
-    fn node_rect(&self, x: f32, y: f32) -> Rect {
+
+    /// Largeur d'un nœud : épouse le texte affiché (titre, et sous-titre hors mode compact),
+    /// avec bornes pour rester lisible. La mesure est mémoïsée par egui : coût par frame négligeable.
+    fn node_w(&self, ctx: &egui::Context, n: &Node) -> f32 {
+        let label: String = n.label.chars().take(17).collect();
+        let title_w = ctx
+            .fonts(|f| {
+                f.layout_no_wrap(label, FontId::proportional(13.0), Color32::WHITE)
+                    .size()
+                    .x
+            });
+        let mut w = 50.0 + title_w + 18.0;
+        if !self.titles_only {
+            let sub = node_subtitle(n, &self.doc.root_id);
+            let sub_w = ctx
+                .fonts(|f| {
+                    f.layout_no_wrap(sub, FontId::proportional(10.0), Color32::WHITE)
+                        .size()
+                        .x
+                });
+            w = w.max(14.0 + sub_w + 16.0);
+        }
+        w.clamp(96.0, 300.0)
+    }
+
+    fn node_rect_w(&self, x: f32, y: f32, w: f32) -> Rect {
         Rect::from_center_size(
             self.world(x, y),
-            Vec2::new(NODE_W * self.zoom, self.node_h() * self.zoom),
+            Vec2::new(w * self.zoom, self.node_h() * self.zoom),
         )
     }
     fn matches(&self, id: &str) -> bool {
@@ -572,8 +610,16 @@ impl ArborApp {
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let ctx = ui.ctx().clone();
+        // Largeur de chaque nœud pour cette frame (texte adaptatif).
+        let widths: HashMap<String, f32> = self
+            .doc
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), self.node_w(&ctx, n)))
+            .collect();
         if !self.initialized {
-            self.fit(rect);
+            self.fit(&ctx, rect);
         }
         let (pointer, pressed, released, delta, scroll, space) = ui.input(|i| {
             (
@@ -600,7 +646,8 @@ impl ArborApp {
                 let mut port_clicked = false;
                 if !self.hand && !space {
                     if let Some(sel) = self.doc.find(&self.selected).cloned() {
-                    let r = self.node_rect(sel.x, sel.y);
+                    let sw = widths.get(&sel.id).copied().unwrap_or(NODE_W);
+                    let r = self.node_rect_w(sel.x, sel.y, sw);
                     let port_radius = (11.0 * self.zoom).max(9.0);
                     let left_port = Pos2::new(r.left(), r.center().y);
                     let right_port = Pos2::new(r.right(), r.center().y);
@@ -619,7 +666,10 @@ impl ArborApp {
                         .nodes
                         .iter()
                         .rev()
-                        .find(|n| self.node_rect(n.x, n.y).contains(p))
+                        .find(|n| {
+                            let w = widths.get(&n.id).copied().unwrap_or(NODE_W);
+                            self.node_rect_w(n.x, n.y, w).contains(p)
+                        })
                         .cloned();
                     if let Some(n) = hit.filter(|_| !self.hand && !space) {
                         self.selected = n.id.clone();
@@ -675,7 +725,10 @@ impl ArborApp {
                     .doc
                     .nodes
                     .iter()
-                    .find(|n| self.node_rect(n.x, n.y).contains(p))
+                    .find(|n| {
+                        let w = widths.get(&n.id).copied().unwrap_or(NODE_W);
+                        self.node_rect_w(n.x, n.y, w).contains(p)
+                    })
                 {
                     self.selected = n.id.clone();
                     ui.memory_mut(|m| m.request_focus(egui::Id::new("node-name")));
@@ -738,7 +791,8 @@ impl ArborApp {
         }
         let compact = self.titles_only;
         for n in &self.doc.nodes {
-            let r = self.node_rect(n.x, n.y);
+            let w = widths.get(&n.id).copied().unwrap_or(NODE_W);
+            let r = self.node_rect_w(n.x, n.y, w);
             let selected = n.id == self.selected;
             let c = color(&n.color);
             painter.rect_filled(r.expand(3.0), 11.0, Color32::from_black_alpha(45));
@@ -791,13 +845,7 @@ impl ArborApp {
                 Color32::from_rgb(230, 233, 241),
             );
             if !compact {
-                let subtitle = if n.id == self.doc.root_id {
-                    "Le point de départ".into()
-                } else if n.children().is_empty() {
-                    "Nœud feuille".into()
-                } else {
-                    format!("{} nœud(s) enfant(s)", n.children().len())
-                };
+                let subtitle = node_subtitle(n, &self.doc.root_id);
                 painter.text(
                     r.min + Vec2::new(14.0 * self.zoom, 58.0 * self.zoom),
                     Align2::LEFT_CENTER,

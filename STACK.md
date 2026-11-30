@@ -106,7 +106,7 @@ src/
 | `ArborApp` | État global : document, nœud sélectionné, pan/zoom, historique undo/redo (50 pas), recherche, options d'affichage, autosave |
 | `explorer()` | Panneau gauche : recherche filtrante récursive + arborescence cliquable |
 | `inspector()` | Panneau droit « Propriétés » : nom, description, couleur, ajout gauche/droite, hiérarchie (parent/enfants), suppression |
-| `canvas()` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi, icône colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné |
+| `canvas()` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi **auto-ajusté au texte**, icône colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné |
 | `switch_ui()` | Widget **interrupteur iOS-style** dessiné à la main : piste arrondie, curseur animé (`animate_value_with_time`), états survol/clic. Utilisé pour « Titres seuls » (barre d'outils) et « Description » (panneau propriétés) |
 | `danger_button()` | Bouton **destructif** dessiné à la main : fond rouge plein (`#C53E47`), texte blanc (contraste maximal), icône poubelle, pleine largeur, états survol `#D74851` / clic `#A52F38`, grisé si racine sélectionnée |
 | `draw_trash_icon()` | Icône poubelle en primitives vectorielles (`Painter::line` / `rect_stroke`) — nette à toutes les résolutions, indépendante des polices emoji |
