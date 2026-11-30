@@ -476,12 +476,12 @@ impl ArborApp {
                 ] {
                     painter.circle_filled(port, port_r, theme::PORT_BG);
                     painter.circle_stroke(port, port_r, Stroke::new(1.4_f32, c));
-                    painter.text(
+                    icons::draw(
+                        &painter,
                         port,
-                        Align2::CENTER_CENTER,
-                        "+",
-                        FontId::proportional((13.0 * self.zoom).max(11.0)),
+                        (13.0 * self.zoom).max(11.0),
                         c,
+                        "plus",
                     );
                 }
             }

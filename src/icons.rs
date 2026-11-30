@@ -87,17 +87,37 @@ fn parse_path(d: &str) -> Vec<Vec<(f32, f32)>> {
             i += 1;
         } else if c.is_ascii_digit() || c == '-' || c == '.' {
             let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_digit()
-                    || bytes[i] == '.'
-                    || bytes[i] == '-'
-                    || bytes[i] == 'e'
-                    || bytes[i] == 'E'
-                    || (bytes[i] == '+'
-                        && i > start
-                        && (bytes[i - 1] == 'e' || bytes[i - 1] == 'E')))
-            {
-                i += 1;
+            // Un nombre ne contient qu'au plus un point décimal : dans « .7.7 »
+            // (deux nombres 0.7), le second point démarre un nouveau nombre.
+            let mut seen_dot = c == '.';
+            // Premier caractère consommé (chiffre, signe ou point décimal).
+            i += 1;
+            while i < bytes.len() {
+                let n = bytes[i];
+                if n.is_ascii_digit() {
+                    i += 1;
+                } else if n == '.' && !seen_dot {
+                    seen_dot = true;
+                    i += 1;
+                } else if n == 'e' || n == 'E' {
+                    // Exposant : suivi (optionnel) d'un signe puis de chiffres.
+                    let mut j = i + 1;
+                    if j < bytes.len() && (bytes[j] == '+' || bytes[j] == '-') {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j].is_ascii_digit() {
+                        while j < bytes.len() && bytes[j].is_ascii_digit() {
+                            j += 1;
+                        }
+                        i = j;
+                    } else {
+                        break; // 'e' isolé : n'appartient pas au nombre
+                    }
+                } else {
+                    // Un '-' démarre un nouveau nombre (ex. « 2-3 » → 2 et -3) :
+                    // c'est la convention des données de path SVG.
+                    break;
+                }
             }
             let s: String = bytes[start..i].iter().collect();
             if let Ok(v) = s.parse::<f64>() {
