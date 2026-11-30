@@ -1,7 +1,12 @@
 //! Export de l'arbre en image (PNG / JPG), rendu **100 % logiciel** : aucun
 //! reproche GPU ni capture d'écran, le résultat est identique sur toutes les
-//! plateformes. Formes antialiasées par champ de distance (SDF), texte rasterisé
-//! avec la même police qu'egui (Ubuntu-Light, embarquée dans `assets/`).
+//! plateformes.
+//!
+//! La rastérisation vectorielle (formes antialiasées, traits à caps ronds,
+//! courbes de Bézier) est déléguée à [tiny-skia](https://crates.io/crates/tiny-skia)
+//! — le moteur de rendu derrière resvg. Le texte reste rasterisé par
+//! [ab_glyph](https://crates.io/crates/ab_glyph) avec la même police qu'egui
+//! (Ubuntu-Light, embarquée dans `assets/`), l'encodage PNG/JPG par `image`.
 
 use crate::icons;
 use crate::theme::{self, color};
@@ -9,6 +14,9 @@ use crate::tree::{Document, Node};
 use ab_glyph::{FontRef, Glyph, GlyphId, Point, PxScaleFont, ScaleFont as _};
 use eframe::egui::Color32;
 use image::{ExtendedColorType, ImageEncoder};
+use tiny_skia::{
+    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
+};
 
 /// Police embarquée : exactement celle qu'egui utilise pour l'interface
 /// (Ubuntu-Light, licence Ubuntu Font Licence 1.0 — voir `assets/README.md`).
@@ -121,15 +129,14 @@ pub fn export_image(
     if biggest * s > MAX_DIM {
         s = MAX_DIM / biggest;
     }
-    let img_w = ((world_w * s) as i64).max(2);
-    let img_h = ((world_h * s) as i64).max(2);
-    let t = |x: f32, y: f32| -> (f32, f32) {
-        ((x - min_x + MARGIN) * s, (y - min_y + MARGIN) * s)
-    };
+    let img_w = ((world_w * s) as u32).max(2);
+    let img_h = ((world_h * s) as u32).max(2);
+    let t = |x: f32, y: f32| -> (f32, f32) { ((x - min_x + MARGIN) * s, (y - min_y + MARGIN) * s) };
 
-    let mut r = Raster::new(img_w, img_h, theme::BG);
+    let mut pixmap = Pixmap::new(img_w, img_h).ok_or_else(|| "dimensions invalides".to_string())?;
+    pixmap.fill(Color::from_rgba8(theme::BG.r(), theme::BG.g(), theme::BG.b(), 255));
 
-    // ---- liens (courbes de Bézier, couleur du parent) ----
+    // ---- liens (courbes de Bézier, couleur du parent + halo) ----
     for n in &doc.nodes {
         for child in n.children() {
             let Some(c) = doc.find(child) else { continue };
@@ -138,20 +145,35 @@ pub fn export_image(
             let control = ((by - ay) * 0.6).max(35.0 * s);
             let p1 = (ax, ay + control);
             let p2 = (bx, by - control);
-            let points: Vec<(f32, f32)> = (0..=24)
-                .map(|i| {
-                    let u = i as f32 / 24.0;
-                    let v = 1.0 - u;
-                    (
-                        v * v * v * ax + 3.0 * v * v * u * p1.0 + 3.0 * v * u * u * p2.0 + u * u * u * bx,
-                        v * v * v * ay + 3.0 * v * v * u * p1.1 + 3.0 * v * u * u * p2.1 + u * u * u * by,
-                    )
-                })
-                .collect();
-            let lc = color(&n.color);
-            r.stroke_paths(&[points], 2.0 * s, to_rgba(lc, 255));
-            r.fill_circle(ax, ay, 3.2 * s, to_rgba(lc, 217));
-            r.fill_circle(bx, by, 3.2 * s, to_rgba(lc, 217));
+            let mut pb = PathBuilder::new();
+            pb.move_to(ax, ay);
+            pb.cubic_to(p1.0, p1.1, p2.0, p2.1, bx, by);
+            let Some(path) = pb.finish() else { continue };
+            let base = color(&n.color);
+            let main_c = base.gamma_multiply(0.62);
+            let w_main = 2.2 * s;
+            // Halo lumineux sous la ligne, comme à l'écran.
+            let halo = stroke(w_main + 2.8 * s);
+            pixmap.stroke_path(&path, &paint(main_c, 255), &halo, Transform::identity(), None);
+            pixmap.stroke_path(
+                &path,
+                &paint(main_c, 255),
+                &stroke(w_main),
+                Transform::identity(),
+                None,
+            );
+            let dot_c = base.gamma_multiply(0.85);
+            for (dx, dy) in [(ax, ay), (bx, by)] {
+                if let Some(dot) = Path::from_circle(dx, dy, 3.2 * s) {
+                    pixmap.fill_path(
+                        &dot,
+                        &paint(dot_c, 255),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
         }
     }
 
@@ -161,76 +183,117 @@ pub fn export_image(
         let (x1f, y1f) = t(n.x + w / 2.0, n.y + node_h / 2.0);
         let rad = 11.0 * s;
         let c = color(&n.color);
-        r.fill_round_rect(x0f - 3.0 * s, y0f - 3.0 * s, x1f + 3.0 * s, y1f + 3.0 * s, rad, to_rgba(Color32::from_black_alpha(45), 45));
-        r.fill_round_rect(x0f, y0f, x1f, y1f, rad, to_rgba(theme::NODE_FILL, 255));
-        let (stroke_c, stroke_w) = if n.id == doc.root_id {
-            (c, 1.4 * s)
-        } else {
-            (theme::NODE_STROKE, 1.0 * s)
-        };
-        r.stroke_round_rect(x0f, y0f, x1f, y1f, rad, stroke_w, to_rgba(stroke_c, 255));
+        // Ombre portée.
+        if let Some(shadow) = round_rect(x0f - 3.0 * s, y0f - 3.0 * s, x1f + 3.0 * s, y1f + 3.0 * s, rad) {
+            pixmap.fill_path(
+                &shadow,
+                &paint(Color32::BLACK, 45),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+        // Fond du nœud.
+        if let Some(body) = round_rect(x0f, y0f, x1f, y1f, rad) {
+            pixmap.fill_path(
+                &body,
+                &paint(theme::NODE_FILL, 255),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            let (stroke_c, stroke_w) = if n.id == doc.root_id {
+                (c, 1.4 * s)
+            } else {
+                (theme::NODE_STROKE, 1.0 * s)
+            };
+            pixmap.stroke_path(
+                &body,
+                &paint(stroke_c, 255),
+                &stroke(stroke_w, stroke_c),
+                Transform::identity(),
+                None,
+            );
+        }
 
         // Icône Lucide dans sa tuile colorée.
         if show_icons {
             let icon_dy = if titles_only { 9.0 } else { 13.0 };
-            let (icx, icy) = (x0f + 13.0 * s + 14.0 * s, y0f + icon_dy * s + 14.0 * s);
-            let tile = blend_over(
-                to_rgba(c, 255),
-                0.15,
-                to_rgba(theme::NODE_FILL, 255),
-            );
-            r.fill_round_rect(icx - 14.0 * s, icy - 14.0 * s, icx + 14.0 * s, icy + 14.0 * s, 7.0 * s, tile);
+            let (icx, icy) = (x0f + 27.0 * s, y0f + (icon_dy + 14.0) * s);
+            if let Some(tile) = round_rect(icx - 14.0 * s, icy - 14.0 * s, icx + 14.0 * s, icy + 14.0 * s, 7.0 * s) {
+                pixmap.fill_path(
+                    &tile,
+                    &paint(c, 38), // teinte à 15 %, composée par tiny-skia
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
             let name = if n.id == doc.root_id {
                 "git-fork"
             } else {
                 icons::map_icon(&n.icon)
             };
             let k = 17.0 * s / 24.0;
-            let subs: Vec<Vec<(f32, f32)>> = icons::polylines(name)
-                .iter()
-                .map(|sub| {
-                    sub.iter()
-                        .map(|(x, y)| (icx + (x - 12.0) * k, icy + (y - 12.0) * k))
-                        .collect()
-                })
-                .collect();
-            r.stroke_paths(&subs, 2.0 * k, to_rgba(c, 255));
+            for sub in icons::polylines(name) {
+                if sub.len() < 2 {
+                    continue;
+                }
+                let mut pb = PathBuilder::new();
+                pb.move_to(icx + (sub[0].0 - 12.0) * k, icy + (sub[0].1 - 12.0) * k);
+                for (x, y) in &sub[1..] {
+                    pb.line_to(icx + (x - 12.0) * k, icy + (y - 12.0) * k);
+                }
+                if let Some(path) = pb.finish() {
+                    pixmap.stroke_path(
+                        &path,
+                        &paint(c, 255),
+                        &stroke(2.0 * k, c),
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
         }
 
         // Titre.
         let base = if show_icons { 50.0 } else { 14.0 };
         let label_dy = if titles_only { 23.0 } else { 27.0 };
         let title: String = n.label.chars().take(TRUNC).collect();
-        draw_text(&mut r, &font, 13.0 * s, x0f + base * s, y0f + label_dy * s, &title, to_rgba(theme::TEXT, 255));
+        draw_text(&mut pixmap, &font, 13.0 * s, x0f + base * s, y0f + label_dy * s, &title, theme::TEXT);
 
         // Sous-titre.
         if !titles_only {
             let sub = node_subtitle_text(n, &doc.root_id);
-            draw_text(&mut r, &font, 10.0 * s, x0f + 14.0 * s, y0f + 58.0 * s, &sub, to_rgba(theme::MUTED, 255));
+            draw_text(&mut pixmap, &font, 10.0 * s, x0f + 14.0 * s, y0f + 58.0 * s, &sub, theme::MUTED);
         }
 
         // Étiquette « RACINE » au-dessus du nœud racine.
         if n.id == doc.root_id {
             let (cx, cy) = t(n.x, n.y - node_h / 2.0 - 18.0);
-            draw_text_centered(&mut r, &font, 9.0, cx, cy, "RACINE", to_rgba(theme::PURPLE, 255));
+            draw_text_centered(&mut pixmap, &font, 9.0 * s, cx, cy, "RACINE", theme::PURPLE);
         }
     }
 
-    // ---- encodage ----
+    // ---- encodage (le pixmap est opaque : RVB = les 3 premiers octets) ----
+    let mut rgb = Vec::with_capacity((img_w as usize) * (img_h as usize) * 3);
+    for px in pixmap.data_mut().chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+    }
     let mut out = Vec::new();
     let cursor = std::io::Cursor::new(&mut out);
     match opts.format {
         ImgFormat::Png => PngEncoderImpl::new(cursor)
-            .write_image(&r.px, img_w as u32, img_h as u32, ExtendedColorType::Rgb8)
+            .write_image(&rgb, img_w, img_h, ExtendedColorType::Rgb8)
             .map_err(|e| format!("PNG : {e}"))?,
         ImgFormat::Jpeg => JpegEncoderImpl::new_with_quality(cursor, opts.quality.jpeg_quality())
-            .write_image(&r.px, img_w as u32, img_h as u32, ExtendedColorType::Rgb8)
+            .write_image(&rgb, img_w, img_h, ExtendedColorType::Rgb8)
             .map_err(|e| format!("JPG : {e}"))?,
     }
     Ok(ExportedImage {
         bytes: out,
-        width: img_w as u32,
-        height: img_h as u32,
+        width: img_w,
+        height: img_h,
     })
 }
 
@@ -239,179 +302,48 @@ fn node_subtitle_text(n: &Node, root_id: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Rasteriseur logiciel
+// Helpers tiny-skia
 // ---------------------------------------------------------------------------
 
-struct Raster {
-    w: i64,
-    h: i64,
-    /// Pixels RGB (3 octets par pixel).
-    px: Vec<u8>,
+/// Couleur de peinture solide avec antialiasing.
+fn paint(c: Color32, alpha: u8) -> Paint<'static> {
+    Paint {
+        shader: tiny_skia::Shader::SolidColor(Color::from_rgba8(c.r(), c.g(), c.b(), alpha)),
+        anti_alias: true,
+        ..Default::default()
+    }
 }
 
-type Rgba = [f32; 4];
-
-fn to_rgba(c: eframe::egui::Color32, a: u8) -> Rgba {
-    [c.r() as f32, c.g() as f32, c.b() as f32, a as f32]
+/// Trait avec caps et jointures ronds (style Lucide / mind-map).
+fn stroke(width: f32) -> Stroke {
+    Stroke {
+        width: width.max(0.1),
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    }
 }
 
-/// Composite `fg` à opacité `alpha` (0..1) au-dessus de `bg` (couleurs opaques).
-fn blend_over(fg: Rgba, alpha: f32, bg: Rgba) -> Rgba {
-    let a = alpha;
-    [
-        fg[0] * a + bg[0] * (1.0 - a),
-        fg[1] * a + bg[1] * (1.0 - a),
-        fg[2] * a + bg[2] * (1.0 - a),
-        255.0,
-    ]
-}
-
-impl Raster {
-    fn new(w: i64, h: i64, bg: eframe::egui::Color32) -> Self {
-        let mut px = Vec::with_capacity((w * h * 3) as usize);
-        for _ in 0..w * h {
-            px.extend_from_slice(&[bg.r(), bg.g(), bg.b()]);
-        }
-        Raster { w, h, px }
-    }
-
-    fn blend(&mut self, x: i64, y: i64, cov: f32, c: Rgba) {
-        if cov <= 0.0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
-            return;
-        }
-        let a = (c[3] / 255.0).clamp(0.0, 1.0) * cov.clamp(0.0, 1.0);
-        if a <= 0.0 {
-            return;
-        }
-        let idx = ((y * self.w + x) * 3) as usize;
-        for k in 0..3 {
-            self.px[idx + k] =
-                (self.px[idx + k] as f32 * (1.0 - a) + c[k] * a).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-
-    /// Champ de distance signé d'une boîte arrondie (négatif à l'intérieur).
-    fn sdf(x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, px: f32, py: f32) -> f32 {
-        let hw = (x1 - x0) / 2.0;
-        let hh = (y1 - y0) / 2.0;
-        let cx = (x0 + x1) / 2.0;
-        let cy = (y0 + y1) / 2.0;
-        let r = radius.min(hw).min(hh);
-        let qx = (px - cx).abs() - (hw - r);
-        let qy = (py - cy).abs() - (hh - r);
-        let (mx, my) = (qx.max(0.0), qy.max(0.0));
-        (mx * mx + my * my).sqrt() + (qx.max(qy)).min(0.0) - r
-    }
-
-    fn fill_round_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, c: Rgba) {
-        for py in (y0 as i64 - 1)..=(y1 as i64 + 1) {
-            for pxx in (x0 as i64 - 1)..=(x1 as i64 + 1) {
-                let sd = Self::sdf(x0, y0, x1, y1, radius, pxx as f32 + 0.5, py as f32 + 0.5);
-                self.blend(pxx, py, (0.5 - sd).clamp(0.0, 1.0), c);
-            }
-        }
-    }
-
-    fn stroke_round_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, width: f32, c: Rgba) {
-        let hw = width / 2.0;
-        for py in (y0 as i64 - 2)..=(y1 as i64 + 2) {
-            for pxx in (x0 as i64 - 2)..=(x1 as i64 + 2) {
-                let sd = Self::sdf(x0, y0, x1, y1, radius, pxx as f32 + 0.5, py as f32 + 0.5).abs();
-                self.blend(pxx, py, (hw + 0.5 - sd).clamp(0.0, 1.0), c);
-            }
-        }
-    }
-
-    fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba) {
-        let r = (radius + 1.0).ceil() as i64;
-        for py in (cy as i64 - r)..=(cy as i64 + r) {
-            for pxx in (cx as i64 - r)..=(cx as i64 + r) {
-                let d = ((pxx as f32 + 0.5 - cx).powi(2) + (py as f32 + 0.5 - cy).powi(2)).sqrt();
-                self.blend(pxx, py, (radius + 0.5 - d).clamp(0.0, 1.0), c);
-            }
-        }
-    }
-
-    /// Trace des polylignes (capsules antialiasées) dans une couche de couverture
-    /// locale puis composite une seule fois : pas de sur-teinte aux jointures.
-    fn stroke_paths(&mut self, subs: &[Vec<(f32, f32)>], width: f32, c: Rgba) {
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for sub in subs {
-            for (x, y) in sub {
-                min_x = min_x.min(*x);
-                max_x = max_x.max(*x);
-                min_y = min_y.min(*y);
-                max_y = max_y.max(*y);
-            }
-        }
-        if !min_x.is_finite() {
-            return;
-        }
-        let pad = width * 0.5 + 2.0;
-        let lx = (min_x - pad).floor() as i64;
-        let ly = (min_y - pad).floor() as i64;
-        let lw = ((max_x + pad).ceil() as i64 - lx).max(1);
-        let lh = ((max_y + pad).ceil() as i64 - ly).max(1);
-        // Reste dans le canevas.
-        let lw = lw.min(self.w - lx).max(0);
-        let lh = lh.min(self.h - ly).max(0);
-        if lw == 0 || lh == 0 {
-            return;
-        }
-        let mut layer = vec![0.0f32; (lw * lh) as usize];
-        let hw = width / 2.0;
-        let stamp = |layer: &mut [f32], lw: i64, lh: i64, ax: f32, ay: f32, bx: f32, by: f32| {
-            let x0 = (ax.min(bx) - hw - 1.0).floor() as i64;
-            let x1 = (ax.max(bx) + hw + 1.0).ceil() as i64;
-            let y0 = (ay.min(by) - hw - 1.0).floor() as i64;
-            let y1 = (ay.max(by) + hw + 1.0).ceil() as i64;
-            let dx = bx - ax;
-            let dy = by - ay;
-            let len2 = dx * dx + dy * dy;
-            for py in y0.max(0)..=y1.min(lh - 1) {
-                for pxx in x0.max(0)..=x1.min(lw - 1) {
-                    let px = pxx as f32 + 0.5;
-                    let pyf = py as f32 + 0.5;
-                    let d = if len2 > 1e-6 {
-                        let t = (((px - ax) * dx + (pyf - ay) * dy) / len2).clamp(0.0, 1.0);
-                        ((px - ax - t * dx).powi(2) + (pyf - ay - t * dy).powi(2)).sqrt()
-                    } else {
-                        ((px - ax).powi(2) + (pyf - ay).powi(2)).sqrt()
-                    };
-                    let cov = (hw + 0.5 - d).clamp(0.0, 1.0);
-                    let idx = (py * lw + pxx) as usize;
-                    if cov > layer[idx] {
-                        layer[idx] = cov;
-                    }
-                }
-            }
-        };
-        for sub in subs {
-            if let (Some(first), Some(last)) = (sub.first(), sub.last()) {
-                // Caps ronds.
-                stamp(&mut layer, lw, lh, first.0, first.1, first.0, first.1 + 0.01);
-                stamp(&mut layer, lw, lh, last.0, last.1, last.0, last.1 + 0.01);
-            }
-            for seg in sub.windows(2) {
-                stamp(&mut layer, lw, lh, seg[0].0, seg[0].1, seg[1].0, seg[1].1);
-            }
-        }
-        for py in 0..lh {
-            for pxx in 0..lw {
-                let cov = layer[(py * lw + pxx) as usize];
-                if cov > 0.0 {
-                    self.blend(lx + pxx, ly + py, cov, c);
-                }
-            }
-        }
-    }
+/// Chemin d'un rectangle arrondi (coins en cubiques, kappa standard).
+fn round_rect(x0: f32, y0: f32, x1: f32, y1: f32, radius: f32) -> Option<Path> {
+    let rad = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
+    let k = rad * 0.552_284_75_f32;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x0 + rad, y0);
+    pb.line_to(x1 - rad, y0);
+    pb.cubic_to(x1 - rad + k, y0, x1, y0 + rad - k, x1, y0 + rad);
+    pb.line_to(x1, y1 - rad);
+    pb.cubic_to(x1, y1 - rad + k, x1 - rad + k, y1, x1 - rad, y1);
+    pb.line_to(x0 + rad, y1);
+    pb.cubic_to(x0 + rad - k, y1, x0, y1 - rad + k, x0, y1 - rad);
+    pb.line_to(x0, y0 + rad);
+    pb.cubic_to(x0, y0 + rad - k, x0 + rad - k, y0, x0 + rad, y0);
+    pb.close();
+    pb.finish()
 }
 
 // ---------------------------------------------------------------------------
-// Texte (ab_glyph)
+// Texte (ab_glyph → blending direct dans le pixmap, fond opaque)
 // ---------------------------------------------------------------------------
 
 fn text_width<F: ab_glyph::Font>(font: &F, px: f32, text: &str) -> f32 {
@@ -431,13 +363,13 @@ fn text_width<F: ab_glyph::Font>(font: &F, px: f32, text: &str) -> f32 {
 
 /// Texte ancré à gauche, centré verticalement (comme `Align2::LEFT_CENTER` d'egui).
 fn draw_text<F: ab_glyph::Font>(
-    raster: &mut Raster,
+    pixmap: &mut Pixmap,
     font: &F,
     px: f32,
     x: f32,
     y_center: f32,
     text: &str,
-    color: Rgba,
+    color: Color32,
 ) {
     let scaled: PxScaleFont<&F> = font.as_scaled(px);
     let baseline = y_center + (scaled.ascent() + scaled.descent()) / 2.0;
@@ -455,8 +387,9 @@ fn draw_text<F: ab_glyph::Font>(
         };
         if let Some(og) = font.outline_glyph(glyph) {
             let b = og.px_bounds();
+            let (cr, cg, cb) = (color.r(), color.g(), color.b());
             og.draw(|gx, gy, cov| {
-                raster.blend(b.min.x as i64 + gx as i64, b.min.y as i64 + gy as i64, cov, color);
+                blend_px(pixmap, b.min.x as i64 + gx as i64, b.min.y as i64 + gy as i64, cov, [cr, cg, cb]);
             });
         }
         pen += scaled.h_advance(gid);
@@ -466,16 +399,35 @@ fn draw_text<F: ab_glyph::Font>(
 
 /// Texte centré horizontalement et verticalement (`Align2::CENTER_CENTER`).
 fn draw_text_centered<F: ab_glyph::Font>(
-    raster: &mut Raster,
+    pixmap: &mut Pixmap,
     font: &F,
     px: f32,
     cx: f32,
     cy: f32,
     text: &str,
-    color: Rgba,
+    color: Color32,
 ) {
     let w = text_width(font, px, text);
-    draw_text(raster, font, px, cx - w / 2.0, cy, text, color);
+    draw_text(pixmap, font, px, cx - w / 2.0, cy, text, color);
+}
+
+/// Composite une couleur opaque avec couverture `cov` sur un pixel du pixmap
+/// (fond opaque → l'alpha du pixmap reste 255, invariant premultiplié respecté).
+fn blend_px(pixmap: &mut Pixmap, x: i64, y: i64, cov: f32, c: [u8; 3]) {
+    if cov <= 0.0 || x < 0 || y < 0 {
+        return;
+    }
+    let (w, h) = (pixmap.width() as i64, pixmap.height() as i64);
+    if x >= w || y >= h {
+        return;
+    }
+    let a = cov.clamp(0.0, 1.0);
+    let data = pixmap.data_mut();
+    let idx = ((y * w + x) * 4) as usize;
+    for k in 0..3 {
+        let dst = data[idx + k] as f32;
+        data[idx + k] = (c[k] as f32 * a + dst * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+    }
 }
 
 // Alias pour rester lisible (les types image 0.25).

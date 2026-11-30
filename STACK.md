@@ -64,6 +64,7 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 | Crate | Version | Rôle |
 |---|---|---|
 | [`clap`](https://docs.rs/clap/4) | 4.6 | Gestion des arguments CLI (API **derive**) : le standard des plus grands projets Rust — `--help`/`--version` générés, validation, suggestions d'erreurs |
+| [`tiny-skia`](https://docs.rs/tiny-skia/0.11) | 0.11.4 | Rastérisation vectorielle de l'export image : le moteur de rendu de resvg (antialiasing, traits à caps ronds, courbes de Bézier) — features `std` + `simd` uniquement |
 | [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON et image) |
 | [`directories`](https://docs.rs/directories/6.0.0) | 6.0.0 | Chemin de données conforme à la plateforme (XDG / `%APPDATA%` / `Application Support`) |
 | [`image`](https://docs.rs/image/0.25) | 0.25.10 | Encodage PNG / JPG de l'export image (features `png` + `jpeg` uniquement) |
@@ -125,7 +126,7 @@ Les implémentations `impl ArborApp` sont réparties entre `app.rs` (état + orc
 | `panels.rs` | En-tête (logo, actions), barre de statut, explorateur (recherche filtrante + arborescence), propriétés (nom, description, couleurs, hiérarchie, suppression), fenêtre d'aide, **dialogue d'export image** |
 | `widgets.rs` | Widgets dessinés à la main : **switch iOS-style** animé (`animate_value_with_time`), **boutons à icône vectorielle**, **bouton destructif** (fond rouge, texte blanc, poubelle) |
 | `icons.rs` | Icônes **Lucide v0.265.0** embarquées : données de path SVG (`icons/data.rs`), parseur M/L/H/V/C/S/Q/T/A/Z, rendu vectoriel egui — aucune dépendance aux polices émojis du système |
-| `export.rs` | **Export image 100 % logiciel** : bounds calculés, formes antialiasées par champ de distance (SDF), liens Bézier en capsules, texte rasterisé avec ab_glyph (Ubuntu-Light), encodage PNG / JPG |
+| `export.rs` | **Export image 100 % logiciel** : bounds calculés, rastérisation **tiny-skia** (moteur resvg — antialiasing, traits caps ronds, Bézier natifs), texte rasterisé avec ab_glyph (Ubuntu-Light), encodage PNG / JPG |
 | `fit()` | Recadrage automatique de la vue sur l'arbre (touche `F` / bouton « Ajuster ») |
 | Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer sur le canvas (Entrée valide, Échap annule) |
 
@@ -300,6 +301,7 @@ fichier est créé silencieusement ; sous Linux/macOS la sortie s'affiche normal
 | **Canvas dessiné à la main** (Bézier, ports, icônes) | Contrôle total du rendu, style cohérent, aucune dépendance d'icônes/polices externes |
 | **Widgets custom** (switch, bouton destructif) | egui 0.31 n'a pas de `Switch` natif (arrive en 0.32) ; un bouton destructif suit les conventions des design systems (rouge réservé aux actions destructives, texte blanc pour le contraste, icône poubelle) |
 | **clap 4 (API derive) pour le CLI** | Le choix des plus grands projets Rust (cargo, ripgrep, bat, fd) : `--help`/`--version` auto, validation typée, suggestions d'erreurs ; ajouter une option = ajouter un champ — scale sans effort, sous-commandes possibles ensuite |
+| **tiny-skia pour l'export image** | Le « PIL ImageDraw » de Rust : moteur éprouvé de resvg (antialiasing de haut niveau, caps/joints ronds natifs, Bézier natifs) à la place d'un rasteriseur SDF maison ; `image` reste pour l'encodage PNG/JPG |
 | **JSON comme format** | Format lisible, importable/exportable, réutilisable dans d'autres outils ; validation stricte au chargement |
 | **Autosave débouncée** | Zéro bouton « sauvegarder », zéro perte (450 ms après la dernière modification) |
 | **Undo par snapshots clonés** | Simple et sûr pour ≤ 1000 nœuds ; coût mémoire négligeable |
