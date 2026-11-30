@@ -63,6 +63,7 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 
 | Crate | Version | Rôle |
 |---|---|---|
+| [`clap`](https://docs.rs/clap/4) | 4.6 | Gestion des arguments CLI (API **derive**) : le standard des plus grands projets Rust — `--help`/`--version` générés, validation, suggestions d'erreurs |
 | [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON et image) |
 | [`directories`](https://docs.rs/directories/6.0.0) | 6.0.0 | Chemin de données conforme à la plateforme (XDG / `%APPDATA%` / `Application Support`) |
 | [`image`](https://docs.rs/image/0.25) | 0.25.10 | Encodage PNG / JPG de l'export image (features `png` + `jpeg` uniquement) |
@@ -89,8 +90,8 @@ Le `strip = true` + `codegen-units = 1` + LTO donnent un binaire unique, petit e
 
 ```
 src/
-├── main.rs     (55 lignes)   Point d'entrée, mode CLI, fenêtre, thème sombre
-├── cli.rs      (~110 lignes) Export image en ligne de commande
+├── main.rs     (58 lignes)   Point d'entrée, mode CLI, fenêtre, thème sombre
+├── cli.rs      (~150 lignes) Args CLI via clap (derive) + export headless
 ├── app.rs     (~460 lignes)  État ArborApp + logique métier + orchestration
 ├── canvas.rs  (~600 lignes)  Canvas interactif + barre d'outils
 ├── panels.rs  (~480 lignes)  Panneaux latéraux, en-tête, fenêtres
@@ -265,15 +266,18 @@ arbor-native cours.json --format jpg --qualite max --out planche.jpg
 arbor-native cours.json --titres-seuls --out fiche.png
 ```
 
+Options (parsing **clap 4**, API derive — `--help` et `--version` générés
+automatiquement, alias acceptés : `jpeg`, `maximale`, `quality`) :
+
 | Option | Valeurs | Défaut |
 |---|---|---|
-| `--export`, `-e` / argument nu | fichier JSON Arbor | requis |
+| `ARBRE_JSON` (positionnel) ou `--export`, `-e` | fichier JSON Arbor | requis |
 | `--format`, `-f` | `png` \| `jpg` | `png` |
 | `--qualite`, `-q` | `optimale` \| `max` | `optimale` |
 | `--out`, `-o` | chemin de sortie | `<arbre>.<ext>` |
 | `--titres-seuls` | drapeau | désactivé |
 | `--icones` | drapeau | désactivé |
-| `--help`, `-h` | drapeau | — |
+| `--help`, `-h` / `--version`, `-V` | drapeau | — |
 
 Code de sortie : 0 si l'image est écrite, 1 sinon (message sur stderr). Note : sur
 Windows, l'exécutable release est sans console (sous-système `windows`) — le
@@ -295,6 +299,7 @@ fichier est créé silencieusement ; sous Linux/macOS la sortie s'affiche normal
 | **Immediate mode** | Pas d'état d'UI dupliqué : l'UI reflète directement le modèle ; idéal pour un canvas interactif (drag, zoom, ports) |
 | **Canvas dessiné à la main** (Bézier, ports, icônes) | Contrôle total du rendu, style cohérent, aucune dépendance d'icônes/polices externes |
 | **Widgets custom** (switch, bouton destructif) | egui 0.31 n'a pas de `Switch` natif (arrive en 0.32) ; un bouton destructif suit les conventions des design systems (rouge réservé aux actions destructives, texte blanc pour le contraste, icône poubelle) |
+| **clap 4 (API derive) pour le CLI** | Le choix des plus grands projets Rust (cargo, ripgrep, bat, fd) : `--help`/`--version` auto, validation typée, suggestions d'erreurs ; ajouter une option = ajouter un champ — scale sans effort, sous-commandes possibles ensuite |
 | **JSON comme format** | Format lisible, importable/exportable, réutilisable dans d'autres outils ; validation stricte au chargement |
 | **Autosave débouncée** | Zéro bouton « sauvegarder », zéro perte (450 ms après la dernière modification) |
 | **Undo par snapshots clonés** | Simple et sûr pour ≤ 1000 nœuds ; coût mémoire négligeable |
