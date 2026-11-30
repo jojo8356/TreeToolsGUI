@@ -305,19 +305,18 @@ impl ArborApp {
                         })
                         .map(|v| Pos2::new(v.x, v.y))
                         .collect();
-                    painter.line(
-                        points,
-                        Stroke::new(
-                            1.7_f32,
-                            if n.id == self.selected || c.id == self.selected {
-                                theme::color(&n.color)
-                            } else {
-                                theme::LINK
-                            },
-                        ),
-                    );
-                    painter.circle_filled(a, 3.0, theme::MUTED);
-                    painter.circle_filled(b, 3.0, theme::MUTED);
+                    // Chaque branche prend la couleur du nœud parent : lisibilité
+                    // immédiate de la structure, même sans sélection.
+                    let on_path = n.id == self.selected || c.id == self.selected;
+                    let stroke_c = if on_path {
+                        theme::color(&n.color)
+                    } else {
+                        theme::color(&n.color).gamma_multiply(0.62)
+                    };
+                    painter.line(points, Stroke::new(if on_path { 2.4_f32 } else { 2.0_f32 }, stroke_c));
+                    let dot_c = theme::color(&n.color).gamma_multiply(0.85);
+                    painter.circle_filled(a, 3.2, dot_c);
+                    painter.circle_filled(b, 3.2, dot_c);
                 }
             }
         }

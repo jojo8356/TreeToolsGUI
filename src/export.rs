@@ -142,9 +142,9 @@ pub fn export_image(
                 })
                 .collect();
             let lc = color(&n.color);
-            r.stroke_paths(&[points], 1.7 * s, to_rgba(lc, 255));
-            r.fill_circle(ax, ay, 3.0 * s, to_rgba(theme::MUTED, 255));
-            r.fill_circle(bx, by, 3.0 * s, to_rgba(theme::MUTED, 255));
+            r.stroke_paths(&[points], 2.0 * s, to_rgba(lc, 255));
+            r.fill_circle(ax, ay, 3.2 * s, to_rgba(lc, 217));
+            r.fill_circle(bx, by, 3.2 * s, to_rgba(lc, 217));
         }
     }
 

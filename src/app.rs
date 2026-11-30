@@ -332,6 +332,11 @@ impl ArborApp {
 
 impl eframe::App for ArborApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Garde-fou : si le nœud sélectionné n'existe plus (nouvel arbre, undo…),
+        // on revient sur la racine pour que l'UI reste cohérente.
+        if self.doc.find(&self.selected).is_none() {
+            self.selected = self.doc.root_id.clone();
+        }
         let typing = ctx.wants_keyboard_input() || self.edit.is_some();
         let (undo, redo, save, import, left, right, fit, delete, help) = ctx.input(|i| {
             if typing || (i.keys_down.contains(&Key::Space) && !i.modifiers.command) {

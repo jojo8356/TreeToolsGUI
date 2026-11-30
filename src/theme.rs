@@ -11,7 +11,6 @@ pub const BG: Color32 = Color32::from_rgb(17, 21, 30);
 pub const TEXT: Color32 = Color32::from_rgb(230, 233, 241);
 /// Texte en cours d'édition.
 pub const TEXT_EDIT: Color32 = Color32::from_rgb(235, 238, 245);
-pub const LINK: Color32 = Color32::from_rgb(66, 75, 93);
 pub const GRID_DOT: Color32 = Color32::from_rgb(48, 57, 73);
 pub const NODE_FILL: Color32 = Color32::from_rgb(30, 37, 49);
 pub const NODE_FILL_SELECTED: Color32 = Color32::from_rgb(43, 35, 36);
