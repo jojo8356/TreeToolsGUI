@@ -145,8 +145,8 @@ Les implémentations `impl ArborApp` sont réparties entre `app.rs` (état + orc
 | `validate()` | Garde-fou complet : taille (1…1000 nœuds), unicité des ids, racine sans parent, parents/liens valides, couleurs connues, coordonnées finies, **acyclicité + connexité** (parcours depuis la racine) |
 | `add()` | Insertion gauche/droite : le nouvel enfant **intercale** à la place occupée, l'ancien descendant devient enfant du nouveau |
 | `remove()` | Suppression récursive de la branche (descendants calculés), racine protégée |
-| `layout()` | Réorganisation automatique : calcul des sous-largeurs, placement en niveaux espacés de 150 px verticalement, offset horizontal adaptatif |
-| Tests unitaires | 5 tests `#[cfg(test)]` : validité de l'exemple, préservation de l'arbre à l'insertion, direction des branches, round-trip JSON, préservation à la suppression |
+| `layout()` / `layout_with()` | Réorganisation automatique **tidy-tree** : chaque sous-arbre expose ses demi-extensions gauche/droite réelles (largeur de boîtes exacte), le parent est posé à la jonction de ses deux sous-arbres, fils unique directement dessous, niveaux espacés de 150 px verticalement. **Gap horizontal garanti ≥ 48 px entre toute paire de boîtes voisines**, quelles que soient les longueurs de titres. `layout()` utilise une estimation prudente hors egui ; le GUI passe les largeurs mesurées (`node_w`) à `layout_with()` depuis « Réorganiser » |
+| Tests unitaires | 6 tests `#[cfg(test)]` : validité de l'exemple, préservation de l'arbre à l'insertion, direction des branches, round-trip JSON, préservation à la suppression, **non-chevauchement du layout** |
 
 ---
 

@@ -37,7 +37,17 @@ impl ArborApp {
                     }
                     if icon_text_button(ui, "shuffle", "Réorganiser", true).clicked() {
                         self.remember();
-                        self.doc.layout();
+                        // Largeurs de boîtes réelles mesurées par egui : le
+                        // layout espace les nœuds sans jamais les faire se
+                        // toucher, même avec des titres de longueurs mixtes.
+                        let ws: HashMap<String, f32> = self
+                            .doc
+                            .nodes
+                            .iter()
+                            .map(|n| (n.id.clone(), self.node_w(&ctx, n)))
+                            .collect();
+                        self.doc
+                            .layout_with(|n| ws.get(&n.id).copied().unwrap_or(theme::NODE_W));
                         self.initialized = false;
                     }
                     switch_with_label(

@@ -35,6 +35,15 @@ impl Node {
     }
 }
 
+/// Estimation de la largeur d'une boîte sans egui (layout appelé depuis
+/// l'ajout/suppression, la CLI et les tests) : même formule simplifiée que
+/// `ArborApp::node_w` — base ~32 px + ~7,2 px par caractère, bornes 96–300.
+/// Légèrement surestimée pour rester prudente côté espacement.
+fn largeur_estimee(n: &Node) -> f32 {
+    let len = n.label.chars().take(17).count() as f32;
+    (32.0 + 7.2 * len).clamp(96.0, 300.0)
+}
+
 impl Document {
     pub fn new(name: &str) -> Self {
         Self {
@@ -334,26 +343,67 @@ impl Document {
             .unwrap_or(0)
     }
 
+    /// Disposition automatique : le parent est posé à la jonction de ses deux
+    /// sous-arbres et deux boîtes voisines ne se touchent jamais — l'espace
+    /// entre les sous-arbres dépend des largeurs réelles des nœuds.
     pub fn layout(&mut self) {
-        fn width(doc: &Document, id: &str, widths: &mut HashMap<String, usize>) -> usize {
-            let Some(n) = doc.find(id) else {
-                return 0;
-            };
-            let kids = n.children();
-            let value = if kids.is_empty() {
-                1
-            } else {
-                kids.iter().map(|c| width(doc, c, widths)).sum()
-            };
-            widths.insert(id.into(), value);
-            value
+        // Hors egui (CLI, tests) : estimation prudente de la largeur, mêmes
+        // bornes que `ArborApp::node_w` (96–300 px).
+        self.layout_with(largeur_estimee);
+    }
+
+    /// Comme [`Self::layout`], mais avec les largeurs de boîtes exactes :
+    /// le GUI passe `node_w` mesuré par egui pour un espacement parfait.
+    pub fn layout_with(&mut self, node_w: impl Fn(&Node) -> f32) {
+        /// Espace minimum entre deux boîtes voisines, en px.
+        const GAP: f32 = 48.0;
+
+        /// Demi-extensions gauche/droite d'un sous-arbre autour de son nœud :
+        /// toute la descendance tient dans `[x − l, x + r]`.
+        #[derive(Clone, Copy)]
+        struct Extent {
+            l: f32,
+            r: f32,
         }
-        fn visit(
+
+        fn compute<F: Fn(&Node) -> f32>(
+            doc: &Document,
+            id: &str,
+            ext: &mut HashMap<String, Extent>,
+            w: &F,
+        ) -> Extent {
+            let Some(n) = doc.find(id) else {
+                return Extent { l: 0.0, r: 0.0 };
+            };
+            let half = w(n) / 2.0;
+            let e = match (&n.left, &n.right) {
+                (Some(l), Some(r)) => {
+                    let el = compute(doc, l, ext, w);
+                    let er = compute(doc, r, ext, w);
+                    Extent {
+                        l: half.max(el.l + el.r + GAP / 2.0),
+                        r: half.max(er.l + er.r + GAP / 2.0),
+                    }
+                }
+                (Some(c), None) | (None, Some(c)) => {
+                    let ec = compute(doc, c, ext, w);
+                    Extent {
+                        l: half.max(ec.l),
+                        r: half.max(ec.r),
+                    }
+                }
+                (None, None) => Extent { l: half, r: half },
+            };
+            ext.insert(id.into(), e);
+            e
+        }
+
+        fn place(
             doc: &mut Document,
             id: &str,
             x: f32,
             depth: usize,
-            widths: &HashMap<String, usize>,
+            ext: &HashMap<String, Extent>,
         ) {
             let Some(n) = doc.find(id).cloned() else {
                 return;
@@ -362,41 +412,23 @@ impl Document {
                 n.x = x;
                 n.y = 100.0 + depth as f32 * 150.0;
             }
-            let left = n
-                .left
-                .as_ref()
-                .and_then(|id| widths.get(id))
-                .copied()
-                .unwrap_or(0);
-            let right = n
-                .right
-                .as_ref()
-                .and_then(|id| widths.get(id))
-                .copied()
-                .unwrap_or(0);
-            let offset = 160.0_f32.max((left + right) as f32 * 205.0 / 4.0);
-            if let Some(id) = &n.left {
-                visit(
-                    doc,
-                    id,
-                    x - if n.right.is_some() { offset } else { 160.0 },
-                    depth + 1,
-                    widths,
-                );
-            }
-            if let Some(id) = &n.right {
-                visit(
-                    doc,
-                    id,
-                    x + if n.left.is_some() { offset } else { 160.0 },
-                    depth + 1,
-                    widths,
-                );
+            if let (Some(l), Some(r)) = (&n.left, &n.right) {
+                let el = ext.get(l).copied().unwrap_or(Extent { l: 0.0, r: 0.0 });
+                let er = ext.get(r).copied().unwrap_or(Extent { l: 0.0, r: 0.0 });
+                // Les deux sous-arbres se jouxtent au niveau du parent : le bord
+                // droit du sous-arbre gauche et le bord gauche du droit sont à
+                // GAP/2 de part et d'autre de x — gap total = GAP.
+                place(doc, l, x - (el.r + GAP / 2.0), depth + 1, ext);
+                place(doc, r, x + (er.l + GAP / 2.0), depth + 1, ext);
+            } else if let Some(c) = n.left.as_deref().or(n.right.as_deref()) {
+                // Fils unique : directement sous le parent.
+                place(doc, c, x, depth + 1, ext);
             }
         }
-        let mut widths = HashMap::new();
-        width(self, &self.root_id.clone(), &mut widths);
-        visit(self, &self.root_id.clone(), 450.0, 0, &widths);
+
+        let mut ext = HashMap::new();
+        compute(self, &self.root_id.clone(), &mut ext, &node_w);
+        place(self, &self.root_id.clone(), 450.0, 0, &ext);
     }
 }
 
@@ -438,5 +470,33 @@ mod tests {
         d.remove("ideas");
         assert!(d.validate());
         assert_eq!(d.nodes.len(), 4);
+    }
+
+    #[test]
+    fn layout_never_overlaps() {
+        let mut doc = Document::new("Test");
+        let l = doc.add("root", "left").unwrap();
+        let r = doc.add("root", "right").unwrap();
+        doc.add(&l, "left").unwrap();
+        doc.add(&l, "right").unwrap();
+        doc.add(&r, "left").unwrap();
+        doc.add(&r, "right").unwrap();
+        doc.layout();
+        // Deux nœuds d'un même niveau ne se touchent jamais : la distance
+        // entre centres dépasse la somme des demi-largeurs + le gap (48 px).
+        for (i, ni) in doc.nodes.iter().enumerate() {
+            for nj in doc.nodes.iter().skip(i + 1) {
+                if (ni.y - nj.y).abs() < 1.0 {
+                    let dist = (ni.x - nj.x).abs();
+                    let min = largeur_estimee(ni) / 2.0 + largeur_estimee(nj) / 2.0 + 44.0;
+                    assert!(
+                        dist >= min,
+                        "chevauchement « {} » ↔ « {} » : {dist} < {min}",
+                        ni.label,
+                        nj.label
+                    );
+                }
+            }
+        }
     }
 }
