@@ -1,0 +1,264 @@
+# STACK.md — Stack technique d'Arbor
+
+> Documentation complète de la stack technique, de l'architecture et du modèle de données d'**Arbor**, éditeur d'arbres (mind-map binaire) desktop natif.
+
+---
+
+## 1. Vue d'ensemble
+
+Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chromium, WebView), aucun Electron, aucun Tauri, aucun Node.js, aucun serveur : l'interface est dessinée en **immediate mode** par [egui](https://github.com/emilk/egui) et rendue directement en **OpenGL** par le backend `glow`.
+
+```
+┌──────────────────────────────────────────────────────┐
+│                   Arbor (app Rust)                   │
+│                                                      │
+│  src/main.rs   Fenêtre + thème sombre + style        │
+│  src/app.rs    UI immediate mode + canvas custom     │
+│  src/tree.rs   Modèle de données + layout + tests    │
+├──────────────────────────────────────────────────────┤
+│  eframe 0.31   Framework app (boucle, viewports)     │
+│  egui 0.31     Bibliothèque GUI immediate mode       │
+│  epaint 0.31   Primitives de rendu (formes, texte)   │
+├──────────────────────────────────────────────────────┤
+│  egui_glow 0.31  Backend de rendu                    │
+│  glow 0.16       Liaisons OpenGL (API brute)         │
+│  glutin 0.32     Contexte OpenGL                     │
+│  winit 0.30      Fenêtres + événements OS            │
+├──────────────────────────────────────────────────────┤
+│  OS : X11 / Wayland / Windows / macOS                │
+└──────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Dépendances (versions exactes du `Cargo.lock`)
+
+### Socle applicatif
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`eframe`](https://docs.rs/eframe/0.31.1) | 0.31.1 | Framework applicatif egui : boucle d'événements, viewport natif, intégration plateforme. Features activées : `glow`, `default_fonts`, `wayland`, `x11` (default-features désactivées pour alléger) |
+| [`egui`](https://docs.rs/egui/0.31.1) | 0.31.1 | GUI immediate mode : panneaux, widgets, layout, gestion des entrées |
+| [`epaint`](https://docs.rs/epaint/0.31.1) | 0.31.1 | Tessellation et primitives de peinture (rectangles arrondis, courbes de Bézier, galley de texte) |
+
+### Rendu graphique
+
+| Crate | Version | Rôle |
+|---|---|---|
+| `egui_glow` | 0.31.1 | Pont egui → OpenGL (peint les tessellations d'epaint) |
+| [`glow`](https://crates.io/crates/glow) | 0.16.0 | Liaisons OpenGL sûres (gl-rs) |
+| `glutin` | 0.32.3 | Création du contexte OpenGL multiplateforme |
+| [`winit`](https://crates.io/crates/winit) | 0.30.13 | Fenêtres, entrées clavier/souris, événements OS |
+
+### Sérialisation et données
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`serde`](https://docs.rs/serde) | 1.0.229 | Dérive `Serialize` / `Deserialize` du modèle (`derive` feature) |
+| [`serde_json`](https://docs.rs/serde_json) | 1.0.154 | Lecture/écriture des documents `.json` + sauvegarde auto |
+| [`uuid`](https://docs.rs/uuid) | 1.29.3 | Génération des identifiants de nœuds (feature `v4`) |
+
+### Intégration bureau
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`rfd`](https://docs.rs/rfd/0.15.4) | 0.15.4 | Boîtes de dialogue de fichiers **natives** (import/export JSON) |
+| [`directories`](https://docs.rs/directories/6.0.0) | 6.0.0 | Chemin de données conforme à la plateforme (XDG / `%APPDATA%` / `Application Support`) |
+
+> **Aucune dépendance réseau, aucun moteur JS, aucune embed DB** : tout le state est en mémoire, persisté dans un unique fichier JSON.
+
+---
+
+## 3. Langage & compilation
+
+| Élément | Valeur |
+|---|---|
+| Langage | Rust (édition **2021**) |
+| Canaux stabilisateurs récents | 1.85+ recommandé |
+| Profile `[profile.release]` | `opt-level = 3`, `lto = true`, `strip = true`, `codegen-units = 1` |
+| Binaire produit | `target/release/arbor-native` (`.exe` sous Windows) |
+| Plateformes cibles | Windows, macOS, Linux (X11 **et** Wayland) |
+
+Le `strip = true` + `codegen-units = 1` + LTO donnent un binaire unique, petit et rapide — distribution sans installeur ni runtime externe.
+
+---
+
+## 4. Architecture du code (~1 530 lignes)
+
+```
+src/
+├── main.rs   (32 lignes)   Point d'entrée
+├── app.rs   (~1 060 lignes) Toute l'UI + interactions
+└── tree.rs   (~440 lignes)  Modèle, règles, layout, tests
+```
+
+### `main.rs` — point d'entrée
+- Crée la fenêtre native **1440 × 900** (min 900 × 620) titrée « Arbor — Éditeur d'arbres » via `eframe::run_native`.
+- Applique le **thème sombre** (`egui::Visuals::dark()`) et une palette de style personnalisée :
+  - fond des panneaux `#171C25`, widgets inactifs `#202836`, survol `#2B3549`,
+  - sélection violette `#9B7BF5`,
+  - espacement d'items uniforme 8 px.
+
+### `app.rs` — interface (immediate mode)
+
+| Bloc | Contenu |
+|---|---|
+| `ArborApp` | État global : document, nœud sélectionné, pan/zoom, historique undo/redo (50 pas), recherche, options d'affichage, autosave |
+| `explorer()` | Panneau gauche : recherche filtrante récursive + arborescence cliquable |
+| `inspector()` | Panneau droit « Propriétés » : nom, description, couleur, ajout gauche/droite, hiérarchie (parent/enfants), suppression |
+| `canvas()` | Zone centrale dessinée à la main : fond + grille de points, courbes de Bézier cubiques (24 segments) pour les liens, nœuds (rectangle arrondi, icône colorée, titre, sous-titre), ports « + » gauche/droite du nœud sélectionné |
+| `switch_ui()` | Widget **interrupteur iOS-style** dessiné à la main : piste arrondie, curseur animé (`animate_value_with_time`), états survol/clic. Utilisé pour « Titres seuls » (barre d'outils) et « Description » (panneau propriétés) |
+| `danger_button()` | Bouton **destructif** dessiné à la main : fond rouge plein (`#C53E47`), texte blanc (contraste maximal), icône poubelle, pleine largeur, états survol `#D74851` / clic `#A52F38`, grisé si racine sélectionnée |
+| `draw_trash_icon()` | Icône poubelle en primitives vectorielles (`Painter::line` / `rect_stroke`) — nette à toutes les résolutions, indépendante des polices emoji |
+| `fit()` | Recadrage automatique de la vue sur l'arbre (touche `F` / bouton « Ajuster ») |
+| Gestes | Drag de nœuds, pan du fond, zoom molette centré curseur, double-clic = renommer (focus auto sur le champ nom) |
+
+**Barre d'outils du canvas** : Sélection / Déplacer, + Gauche / + Droite, undo / redo, zoom %, switch **« Titres seuls »**, case « Grille », Réorganiser, Ajuster.
+
+**Modes d'affichage** :
+- *Titres seuls* (switch général) : compacte les nœuds (hauteur 76 → 46), masque sous-titres et descriptions — idéal pour des supports de cours épurés ;
+- *Description* (switch local du panneau) : affiche/masque l'éditeur de description indépendamment.
+
+### `tree.rs` — modèle & règles
+
+| Élément | Description |
+|---|---|
+| `Node` | `id`, `label`, `description`, `color` (6 teintes), `icon`, `x`, `y`, `parentId`, `side` (`left`/`right`), `left`, `right` (liens enfants) |
+| `Document` | `version` (1), `name`, `rootId`, `nodes[]` |
+| `validate()` | Garde-fou complet : taille (1…1000 nœuds), unicité des ids, racine sans parent, parents/liens valides, couleurs connues, coordonnées finies, **acyclicité + connexité** (parcours depuis la racine) |
+| `add()` | Insertion gauche/droite : le nouvel enfant **intercale** à la place occupée, l'ancien descendant devient enfant du nouveau |
+| `remove()` | Suppression récursive de la branche (descendants calculés), racine protégée |
+| `layout()` | Réorganisation automatique : calcul des sous-largeurs, placement en niveaux espacés de 150 px verticalement, offset horizontal adaptatif |
+| Tests unitaires | 5 tests `#[cfg(test)]` : validité de l'exemple, préservation de l'arbre à l'insertion, direction des branches, round-trip JSON, préservation à la suppression |
+
+---
+
+## 5. Modèle de données (JSON)
+
+Format de fichier d'échange et de persistance :
+
+```json
+{
+  "version": 1,
+  "name": "Mon premier arbre",
+  "rootId": "root",
+  "nodes": [
+    {
+      "id": "ideas",
+      "label": "Idées",
+      "description": "Les premières étincelles du projet.",
+      "color": "orange",
+      "icon": "bulb",
+      "x": 260.0,
+      "y": 250.0,
+      "parentId": "root",
+      "side": "left",
+      "left": "inspiration",
+      "right": "concept"
+    }
+  ]
+}
+```
+
+- Couleurs valides : `purple` `orange` `blue` `green` `pink` `gray`.
+- Chaque nœud a **au plus 2 enfants** (`left`, `right`) — arbre binaire étiqueté gauche/droite.
+- Les id des nouveaux nœuds sont des UUID v4.
+
+### Persistance
+
+| Emplacement | Chemin |
+|---|---|
+| Linux | `$XDG_DATA_HOME/arbor/arbor.json` (≈ `~/.local/share/arbor/arbor.json`) |
+| macOS | `~/Library/Application Support/Arbor/arbor.json` |
+| Windows | `%APPDATA%\Arbor\arbor\arbor.json` |
+
+- **Autosave** débouncée à **450 ms** après chaque modification.
+- **Export/Import** via boîte de dialogue native (filtre `*.json`), raccourcis `Ctrl/Cmd+S` / `Ctrl/Cmd+O`.
+
+---
+
+## 6. Fonctionnalités clés
+
+- ✅ Arbre binaire gauche/droite, ajout par boutons, **ports « + » cliquables** sur les côtés du nœud sélectionné, ou raccourcis `←` / `→`
+- ✅ Canvas : déplacement des nœuds, pan, **zoom molette centré** (20 % – 200 %), grille de points, ajustement auto (`F`)
+- ✅ **Undo / Redo** (50 niveaux, `Ctrl/Cmd+Z` / `Ctrl/Cmd+Maj+Z`) couvrant édition, suppression, déplacement, réorganisation, import
+- ✅ Recherche filtrante dans l'explorateur (remonte dans les sous-arbres)
+- ✅ 6 couleurs de nœud, liens colorés sur le chemin sélectionné
+- ✅ Double-clic pour renommer directement depuis le canvas
+- ✅ Mode **« Titres seuls »** (affichage compact épuré)
+- ✅ Bouton destructif normalisé (rouge plein, poubelle, texte blanc)
+- ✅ Toasts de notification temporaires, autosave silencieuse, statut « Enregistré localement »
+- ✅ Fenêtre d'aide (`H`)
+
+### Raccourcis clavier
+
+| Action | Raccourci |
+|---|---|
+| Ajouter un enfant à gauche / droite | `←` / `→` |
+| Renommer | Double-clic sur le nœud |
+| Supprimer la branche | `Suppr` |
+| Ajuster la vue | `F` |
+| Annuler / Rétablir | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Maj+Z` |
+| Exporter / Importer | `Ctrl/Cmd+S` / `Ctrl/Cmd+O` |
+| Aide | `H` |
+| Pan clavier | `Espace` + glisser |
+
+---
+
+## 7. Build & exécution
+
+### Prérequis
+- [Rust](https://rustup.rs) (rustup, toolchain stable).
+
+### Linux — dépendances système (rendering natif)
+
+```sh
+# Debian / Ubuntu
+sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev
+
+# Fedora
+sudo dnf install libxcb-devel libxkbcommon-devel wayland-devel fontconfig-devel
+```
+
+### Lancer
+
+```sh
+cargo run --release          # production (LTO)
+cargo run                    # dev (compile plus vite)
+cargo test                   # 5 tests unitaires du modèle
+```
+
+| Plateforme | Binaire |
+|---|---|
+| Linux | `target/release/arbor-native` |
+| Windows | `target\release\arbor-native.exe` (sous-système `windows`, pas de console) |
+| macOS | `target/release/arbor-native` (bundle .app possible via `cargo-bundle`) |
+
+---
+
+## 8. Décisions de design (pourquoi cette stack)
+
+| Décision | Justification |
+|---|---|
+| **Rust natif, egui + glow** | Un exécutable unique, pas de runtime web, démarrage instantané, empreinte mémoire minimale |
+| **Immediate mode** | Pas d'état d'UI dupliqué : l'UI reflète directement le modèle ; idéal pour un canvas interactif (drag, zoom, ports) |
+| **Canvas dessiné à la main** (Bézier, ports, icônes) | Contrôle total du rendu, style cohérent, aucune dépendance d'icônes/polices externes |
+| **Widgets custom** (switch, bouton destructif) | egui 0.31 n'a pas de `Switch` natif (arrive en 0.32) ; un bouton destructif suit les conventions des design systems (rouge réservé aux actions destructives, texte blanc pour le contraste, icône poubelle) |
+| **JSON comme format** | Format lisible, importable/exportable, réutilisable dans d'autres outils ; validation stricte au chargement |
+| **Autosave débouncée** | Zéro bouton « sauvegarder », zéro perte (450 ms après la dernière modification) |
+| **Undo par snapshots clonés** | Simple et sûr pour ≤ 1000 nœuds ; coût mémoire négligeable |
+| **default-features d'eframe désactivées** | Évite de tirer `wgpu`/`accessibility` inutiles au build, garde glow + x11 + wayland uniquement |
+
+---
+
+## 9. Limites connues & évolutions possibles
+
+- ≤ 1 000 nœuds par document (garde-fou de `validate()`).
+- Un seul document ouvert à la fois (onglets multi-documents à prévoir).
+- État d'affichage (grille, titres seuls, zoom) non persisté entre les sessions.
+- Pistes envisageables : migration egui 0.32+ (widget `Switch` natif), export image/PNG (`egui_skia` ou rendu logiciel), ouverture multi-fichiers récents, thème clair.
+
+---
+
+*Dernière mise à jour : novembre 2025 — branche `arena/098de2b6-treetoolsgui` (commits `c56385c`, `d49df67`).*
