@@ -70,9 +70,9 @@ pub(crate) fn color_dot_button(ui: &mut egui::Ui, color: Color32, selected: bool
     let painter = ui.painter();
     painter.circle_filled(rect.center(), 6.5, color);
     if selected {
-        painter.circle_stroke(rect.center(), 9.0, Stroke::new(1.6, theme::TEXT));
+        painter.circle_stroke(rect.center(), 9.0, Stroke::new(1.6_f32, theme::TEXT));
     } else if response.hovered() {
-        painter.circle_stroke(rect.center(), 9.0, Stroke::new(1.0, theme::NODE_STROKE));
+        painter.circle_stroke(rect.center(), 9.0, Stroke::new(1.0_f32, theme::NODE_STROKE));
     }
     response
 }
@@ -94,8 +94,7 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str, enabled: boo
         theme::MUTED.gamma_multiply(0.5)
     };
     icons::draw(painter, rect.center(), 15.0, fg, icon);
-    let _ = response.on_hover_text(tip);
-    response
+    response.on_hover_text(tip)
 }
 
 /// Bouton avec icône vectorielle + texte (en-tête, barre d'outils, inspecteur).

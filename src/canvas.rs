@@ -363,7 +363,7 @@ impl ArborApp {
                 } else {
                     icons::map_icon(&n.icon)
                 };
-                icons::draw(painter, icon.center(), 17.0 * self.zoom, c, name);
+                icons::draw(&painter, icon.center(), 17.0 * self.zoom, c, name);
             }
             let label_dy = if compact { 23.0 } else { 27.0 };
             let label_x = if self.show_icons { 50.0 } else { 14.0 };
@@ -387,7 +387,7 @@ impl ArborApp {
                 painter.rect_stroke(
                     field,
                     (5.0 * self.zoom).max(3.0),
-                    Stroke::new(1.2, Color32::from_rgb(96, 106, 132)),
+                    Stroke::new(1.2_f32, Color32::from_rgb(96, 106, 132)),
                     egui::epaint::StrokeKind::Inside,
                 );
                 let font = FontId::proportional(13.0 * self.zoom);
@@ -409,7 +409,7 @@ impl ArborApp {
                                 Pos2::new(cx, ly - 8.0 * self.zoom),
                                 Pos2::new(cx, ly + 8.0 * self.zoom),
                             ],
-                            Stroke::new(1.3, theme::ORANGE),
+                            Stroke::new(1.3_f32, theme::ORANGE),
                         );
                     }
                 }

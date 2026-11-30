@@ -366,7 +366,7 @@ impl ArborApp {
         }
         let mut open = self.img_dialog;
         egui::Window::new("Exporter en image")
-            .open(Some(&mut open))
+            .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)

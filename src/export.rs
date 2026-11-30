@@ -6,7 +6,7 @@
 use crate::icons;
 use crate::theme::{self, color};
 use crate::tree::{Document, Node};
-use ab_glyph::{Font as _, FontRef, Glyph, GlyphId, Point, PxScaleFont};
+use ab_glyph::{Font as _, FontRef, Glyph, GlyphId, Point, PxScaleFont, ScaleFont as _};
 use eframe::egui::Color32;
 use image::{ExtendedColorType, ImageEncoder};
 

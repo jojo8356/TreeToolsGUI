@@ -332,7 +332,6 @@ impl ArborApp {
 
 impl eframe::App for ArborApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        use crate::{canvas, panels};
         let typing = ctx.wants_keyboard_input() || self.edit.is_some();
         let (undo, redo, save, import, left, right, fit, delete, help) = ctx.input(|i| {
             if typing || (i.keys_down.contains(&Key::Space) && !i.modifiers.command) {
