@@ -164,7 +164,7 @@ pub fn export_image(
             );
             let dot_c = base.gamma_multiply(0.85);
             for (dx, dy) in [(ax, ay), (bx, by)] {
-                if let Some(dot) = Path::from_circle(dx, dy, 3.2 * s) {
+                if let Some(dot) = circle_path(dx, dy, 3.2 * s) {
                     pixmap.fill_path(
                         &dot,
                         &paint(dot_c, 255),
@@ -210,7 +210,7 @@ pub fn export_image(
             pixmap.stroke_path(
                 &body,
                 &paint(stroke_c, 255),
-                &stroke(stroke_w, stroke_c),
+                &stroke(stroke_w),
                 Transform::identity(),
                 None,
             );
@@ -248,7 +248,7 @@ pub fn export_image(
                     pixmap.stroke_path(
                         &path,
                         &paint(c, 255),
-                        &stroke(2.0 * k, c),
+                        &stroke(2.0 * k),
                         Transform::identity(),
                         None,
                     );
@@ -322,6 +322,19 @@ fn stroke(width: f32) -> Stroke {
         line_join: LineJoin::Round,
         ..Default::default()
     }
+}
+
+/// Chemin d'un cercle (4 arcs cubiques, kappa standard).
+fn circle_path(cx: f32, cy: f32, r: f32) -> Option<Path> {
+    let k = r * 0.552_284_75_f32;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx + r, cy);
+    pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+    pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+    pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+    pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+    pb.close();
+    pb.finish()
 }
 
 /// Chemin d'un rectangle arrondi (coins en cubiques, kappa standard).

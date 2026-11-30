@@ -338,7 +338,7 @@ impl ArborApp {
                         .map(|v| Pos2::new(v.x, v.y))
                         .collect();
                     for seg in pts.windows(2) {
-                        painter.line_segment(*seg, Stroke::new(w_main * 0.7, main_c));
+                        painter.line_segment([seg[0], seg[1]], Stroke::new(w_main * 0.7_f32, main_c));
                     }
                     let dot_c = base.gamma_multiply(0.85);
                     painter.circle_filled(a, 3.2, dot_c);
