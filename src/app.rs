@@ -157,6 +157,7 @@ pub struct ArborApp {
     hand: bool,
     help: bool,
     show_description: bool,
+    titles_only: bool,
     dirty: bool,
     changed: Instant,
     toast: String,
@@ -312,17 +313,18 @@ impl ArborApp {
             .iter()
             .map(|n| n.x + NODE_W / 2.0)
             .fold(f32::NEG_INFINITY, f32::max);
+        let half_h = self.node_h() / 2.0;
         let min_y = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.y - NODE_H / 2.0)
+            .map(|n| n.y - half_h)
             .fold(f32::INFINITY, f32::min);
         let max_y = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.y + NODE_H / 2.0)
+            .map(|n| n.y + half_h)
             .fold(f32::NEG_INFINITY, f32::max);
         self.zoom = ((rect.width() - 90.0) / (max_x - min_x))
             .min((rect.height() - 130.0) / (max_y - min_y))
@@ -336,10 +338,14 @@ impl ArborApp {
     fn world(&self, x: f32, y: f32) -> Pos2 {
         Pos2::new(x * self.zoom + self.pan.x, y * self.zoom + self.pan.y)
     }
+    /// Hauteur d'un nœud : réduite en mode « titres seuls ».
+    fn node_h(&self) -> f32 {
+        if self.titles_only { 46.0 } else { NODE_H }
+    }
     fn node_rect(&self, x: f32, y: f32) -> Rect {
         Rect::from_center_size(
             self.world(x, y),
-            Vec2::new(NODE_W * self.zoom, NODE_H * self.zoom),
+            Vec2::new(NODE_W * self.zoom, self.node_h() * self.zoom),
         )
     }
     fn matches(&self, id: &str) -> bool {
@@ -449,16 +455,18 @@ impl ArborApp {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label("Description");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let toggle = switch_ui(
-                    ui,
-                    &mut self.show_description,
-                    egui::Id::new("description-switch"),
-                );
-                let _ = toggle.on_hover_text("Afficher ou masquer la description");
-            });
+            if !self.titles_only {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let toggle = switch_ui(
+                        ui,
+                        &mut self.show_description,
+                        egui::Id::new("description-switch"),
+                    );
+                    let _ = toggle.on_hover_text("Afficher ou masquer la description");
+                });
+            }
         });
-        if self.show_description {
+        if self.show_description && !self.titles_only {
             let mut description = n.description.clone();
             if ui
                 .add(
@@ -475,9 +483,13 @@ impl ArborApp {
             }
         } else {
             ui.label(
-                egui::RichText::new("Description masquée")
-                    .size(11.0)
-                    .color(MUTED),
+                egui::RichText::new(if self.titles_only {
+                    "Description masquée — mode titres seuls"
+                } else {
+                    "Description masquée"
+                })
+                .size(11.0)
+                .color(MUTED),
             );
         }
         ui.add_space(12.0);
@@ -687,11 +699,12 @@ impl ArborApp {
                 x += step;
             }
         }
+        let node_h = self.node_h();
         for n in &self.doc.nodes {
             for child in n.children() {
                 if let Some(c) = self.doc.find(child) {
-                    let a = self.world(n.x, n.y + NODE_H / 2.0);
-                    let b = self.world(c.x, c.y - NODE_H / 2.0);
+                    let a = self.world(n.x, n.y + node_h / 2.0);
+                    let b = self.world(c.x, c.y - node_h / 2.0);
                     let control = ((b.y - a.y) * 0.6).max(35.0);
                     let p1 = Pos2::new(a.x, a.y + control);
                     let p2 = Pos2::new(b.x, b.y - control);
@@ -722,6 +735,7 @@ impl ArborApp {
                 }
             }
         }
+        let compact = self.titles_only;
         for n in &self.doc.nodes {
             let r = self.node_rect(n.x, n.y);
             let selected = n.id == self.selected;
@@ -749,8 +763,9 @@ impl ArborApp {
                 ),
                 egui::epaint::StrokeKind::Middle,
             );
+            let icon_dy = if compact { 9.0 } else { 13.0 };
             let icon = Rect::from_min_size(
-                r.min + Vec2::new(13.0 * self.zoom, 13.0 * self.zoom),
+                r.min + Vec2::new(13.0 * self.zoom, icon_dy * self.zoom),
                 Vec2::splat(28.0 * self.zoom),
             );
             painter.rect_filled(icon, 7.0, c.gamma_multiply(0.15));
@@ -766,27 +781,30 @@ impl ArborApp {
                 c,
             );
             let label: String = n.label.chars().take(17).collect();
+            let label_dy = if compact { 23.0 } else { 27.0 };
             painter.text(
-                r.min + Vec2::new(50.0 * self.zoom, 27.0 * self.zoom),
+                r.min + Vec2::new(50.0 * self.zoom, label_dy * self.zoom),
                 Align2::LEFT_CENTER,
                 label,
                 FontId::proportional(13.0 * self.zoom),
                 Color32::from_rgb(230, 233, 241),
             );
-            let subtitle = if n.id == self.doc.root_id {
-                "Le point de départ".into()
-            } else if n.children().is_empty() {
-                "Nœud feuille".into()
-            } else {
-                format!("{} nœud(s) enfant(s)", n.children().len())
-            };
-            painter.text(
-                r.min + Vec2::new(14.0 * self.zoom, 58.0 * self.zoom),
-                Align2::LEFT_CENTER,
-                subtitle,
-                FontId::proportional(10.0 * self.zoom),
-                MUTED,
-            );
+            if !compact {
+                let subtitle = if n.id == self.doc.root_id {
+                    "Le point de départ".into()
+                } else if n.children().is_empty() {
+                    "Nœud feuille".into()
+                } else {
+                    format!("{} nœud(s) enfant(s)", n.children().len())
+                };
+                painter.text(
+                    r.min + Vec2::new(14.0 * self.zoom, 58.0 * self.zoom),
+                    Align2::LEFT_CENTER,
+                    subtitle,
+                    FontId::proportional(10.0 * self.zoom),
+                    MUTED,
+                );
+            }
             if n.id == self.doc.root_id {
                 painter.text(
                     r.center_top() - Vec2::new(0.0, 18.0),
@@ -976,6 +994,14 @@ impl eframe::App for ArborApp {
                         self.initialized = false;
                     }
                     ui.checkbox(&mut self.grid, "Grille");
+                    let toggle = switch_ui(
+                        ui,
+                        &mut self.titles_only,
+                        egui::Id::new("titles-only-switch"),
+                    );
+                    let _ = toggle
+                        .on_hover_text("N'afficher que les titres des nœuds (masque les descriptions)");
+                    ui.label(egui::RichText::new("Titres seuls").size(11.0));
                 });
             });
             ui.separator();
