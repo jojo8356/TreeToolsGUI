@@ -294,7 +294,39 @@ impl ArborApp {
                     let control = ((b.y - a.y) * 0.6).max(35.0);
                     let p1 = Pos2::new(a.x, a.y + control);
                     let p2 = Pos2::new(b.x, b.y - control);
-                    let points = (0..=24)
+                    // Chaque branche prend la couleur du nœud parent : lisibilité
+                    // immédiate de la structure, même sans sélection.
+                    let base = theme::color(&n.color);
+                    let on_path = n.id == self.selected || c.id == self.selected;
+                    let main_c = if on_path {
+                        base
+                    } else {
+                        base.gamma_multiply(0.62)
+                    };
+                    let w_main = if on_path { 2.6_f32 } else { 2.2_f32 };
+                    // Halo lumineux sous la ligne (lisibilité sur fond sombre).
+                    let halo = Stroke::new(w_main + 2.8, base.gamma_multiply(0.22));
+                    // 1) Bézier natif d'egui (tessellation adaptative).
+                    painter.add(egui::Shape::CubicBezier(
+                        egui::epaint::CubicBezierShape::from_points_stroke(
+                            [a, p1, p2, b],
+                            false,
+                            Color32::TRANSPARENT,
+                            halo,
+                        ),
+                    ));
+                    painter.add(egui::Shape::CubicBezier(
+                        egui::epaint::CubicBezierShape::from_points_stroke(
+                            [a, p1, p2, b],
+                            false,
+                            Color32::TRANSPARENT,
+                            Stroke::new(w_main, main_c),
+                        ),
+                    ));
+                    // 2) Redondance volontaire : la même courbe en polyligne de
+                    // segments droits (variante de forme indépendante) — si l'un
+                    // des deux rendus échouait un jour, l'autre reste visible.
+                    let pts: Vec<Pos2> = (0..=24)
                         .map(|i| {
                             let t = i as f32 / 24.0;
                             let u = 1.0 - t;
@@ -305,16 +337,10 @@ impl ArborApp {
                         })
                         .map(|v| Pos2::new(v.x, v.y))
                         .collect();
-                    // Chaque branche prend la couleur du nœud parent : lisibilité
-                    // immédiate de la structure, même sans sélection.
-                    let on_path = n.id == self.selected || c.id == self.selected;
-                    let stroke_c = if on_path {
-                        theme::color(&n.color)
-                    } else {
-                        theme::color(&n.color).gamma_multiply(0.62)
-                    };
-                    painter.line(points, Stroke::new(if on_path { 2.4_f32 } else { 2.0_f32 }, stroke_c));
-                    let dot_c = theme::color(&n.color).gamma_multiply(0.85);
+                    for seg in pts.windows(2) {
+                        painter.line_segment(*seg, Stroke::new(w_main * 0.7, main_c));
+                    }
+                    let dot_c = base.gamma_multiply(0.85);
                     painter.circle_filled(a, 3.2, dot_c);
                     painter.circle_filled(b, 3.2, dot_c);
                 }
