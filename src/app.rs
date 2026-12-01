@@ -1,54 +1,58 @@
-use crate::tree::Document;
-use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Key, Layout, Pos2, Rect, Sense, Stroke, Vec2,
-};
+//! État applicatif et logique métier d'Arbor.
+//!
+//! Découpage des modules :
+//! - [`theme`] : palette et constantes visuelles ;
+//! - [`icons`] : icônes vectorielles Lucide ;
+//! - [`widgets`] : widgets dessinés à la main (switch, boutons) ;
+//! - [`canvas`] : zone de dessin centrale et sa barre d'outils ;
+//! - [`panels`] : panneaux latéraux, en-tête, fenêtres ;
+//! - [`export`] : export de l'arbre en image (rendu logiciel) ;
+//! - [`tree`] : modèle de données et règles.
+
+use crate::export;
+use crate::theme;
+use crate::tree::{Document, Node};
+use eframe::egui::{self, Key, Pos2, Rect, Vec2};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const PURPLE: Color32 = Color32::from_rgb(165, 138, 250);
-const ORANGE: Color32 = Color32::from_rgb(243, 166, 96);
-const MUTED: Color32 = Color32::from_rgb(133, 147, 170);
-const BG: Color32 = Color32::from_rgb(17, 21, 30);
-
-const NODE_W: f32 = 174.0;
-const NODE_H: f32 = 76.0;
-
-fn color(name: &str) -> Color32 {
-    match name {
-        "orange" => ORANGE,
-        "blue" => Color32::from_rgb(117, 167, 248),
-        "green" => Color32::from_rgb(122, 200, 161),
-        "pink" => Color32::from_rgb(230, 140, 184),
-        "gray" => Color32::from_rgb(165, 173, 190),
-        _ => PURPLE,
+/// Sous-titre affiché sous le titre d'un nœud (hors mode « titres seuls »).
+pub(crate) fn node_subtitle(n: &Node, root_id: &str) -> String {
+    if n.id == root_id {
+        "Le point de départ".into()
+    } else if n.children().is_empty() {
+        "Nœud feuille".into()
+    } else {
+        format!("{} nœud(s) enfant(s)", n.children().len())
     }
 }
 
-struct Drag {
-    node: Option<String>,
-    start: Pos2,
-    origin: Pos2,
-    moved: bool,
-}
-
 pub struct ArborApp {
-    doc: Document,
-    selected: String,
-    pan: Vec2,
-    zoom: f32,
-    initialized: bool,
-    drag: Option<Drag>,
-    undo: Vec<Document>,
-    redo: Vec<Document>,
-    search: String,
-    grid: bool,
-    hand: bool,
-    help: bool,
-    dirty: bool,
-    changed: Instant,
-    toast: String,
-    toast_at: Instant,
-    path: PathBuf,
+    pub(crate) doc: Document,
+    pub(crate) selected: String,
+    pub(crate) pan: Vec2,
+    pub(crate) zoom: f32,
+    pub(crate) initialized: bool,
+    pub(crate) drag: Option<crate::canvas::Drag>,
+    pub(crate) edit: Option<crate::canvas::EditState>,
+    pub(crate) undo: Vec<Document>,
+    pub(crate) redo: Vec<Document>,
+    pub(crate) search: String,
+    pub(crate) grid: bool,
+    pub(crate) hand: bool,
+    pub(crate) help: bool,
+    pub(crate) show_description: bool,
+    pub(crate) titles_only: bool,
+    pub(crate) show_icons: bool,
+    pub(crate) bubbles: bool,
+    pub(crate) img_dialog: bool,
+    pub(crate) img_format: export::ImgFormat,
+    pub(crate) img_quality: export::ImgQuality,
+    pub(crate) dirty: bool,
+    pub(crate) changed: Instant,
+    pub(crate) toast: String,
+    pub(crate) toast_at: Instant,
+    pub(crate) path: PathBuf,
 }
 
 impl ArborApp {
@@ -72,12 +76,21 @@ impl ArborApp {
             zoom: 1.0,
             initialized: false,
             drag: None,
+            edit: None,
             undo: Vec::new(),
             redo: Vec::new(),
             search: String::new(),
             grid: true,
             hand: false,
             help: false,
+            show_description: true,
+            titles_only: false,
+            // Les icônes des nœuds sont masquées par défaut : boîtes compactes.
+            show_icons: false,
+            bubbles: false,
+            img_dialog: false,
+            img_format: export::ImgFormat::Png,
+            img_quality: export::ImgQuality::Optimale,
             dirty: false,
             changed: Instant::now(),
             toast: String::new(),
@@ -86,7 +99,7 @@ impl ArborApp {
         }
     }
 
-    fn remember(&mut self) {
+    pub(crate) fn remember(&mut self) {
         self.undo.push(self.doc.clone());
         if self.undo.len() > 50 {
             self.undo.remove(0);
@@ -95,11 +108,13 @@ impl ArborApp {
         self.dirty = true;
         self.changed = Instant::now();
     }
-    fn notify(&mut self, text: &str) {
+
+    pub(crate) fn notify(&mut self, text: &str) {
         self.toast = text.into();
         self.toast_at = Instant::now();
     }
-    fn undo(&mut self) {
+
+    pub(crate) fn undo(&mut self) {
         if let Some(doc) = self.undo.pop() {
             self.redo.push(self.doc.clone());
             self.doc = doc;
@@ -108,7 +123,8 @@ impl ArborApp {
             self.selected = self.doc.root_id.clone();
         }
     }
-    fn redo(&mut self) {
+
+    pub(crate) fn redo(&mut self) {
         if let Some(doc) = self.redo.pop() {
             self.undo.push(self.doc.clone());
             self.doc = doc;
@@ -117,7 +133,8 @@ impl ArborApp {
             self.selected = self.doc.root_id.clone();
         }
     }
-    fn add(&mut self, side: &str) {
+
+    pub(crate) fn add(&mut self, side: &str) {
         self.remember();
         let parent = self.selected.clone();
         if let Some(id) = self.doc.add(&parent, side) {
@@ -130,8 +147,20 @@ impl ArborApp {
             });
         }
     }
-    fn delete(&mut self) {
+
+    pub(crate) fn delete(&mut self) {
         if self.selected != self.doc.root_id {
+            let edited_gone = self
+                .edit
+                .as_ref()
+                .map(|e| {
+                    e.node == self.selected
+                        || self.doc.descendants(&self.selected).contains(&e.node)
+                })
+                .unwrap_or(false);
+            if edited_gone {
+                self.edit = None;
+            }
             self.remember();
             let parent = self
                 .doc
@@ -142,7 +171,28 @@ impl ArborApp {
             self.notify("Nœud supprimé — Ctrl Z pour annuler");
         }
     }
-    fn save(&mut self) {
+
+    /// Valide l'édition inline du titre (Entrée, ou clic ailleurs).
+    pub(crate) fn commit_edit(&mut self) {
+        if let Some(e) = self.edit.take() {
+            let new_label = e.buffer.trim().to_string();
+            if !new_label.is_empty() {
+                let changed = self
+                    .doc
+                    .find(&e.node)
+                    .map(|n| n.label != new_label)
+                    .unwrap_or(false);
+                if changed {
+                    self.remember();
+                    if let Some(n) = self.doc.find_mut(&e.node) {
+                        n.label = new_label;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn save(&mut self) {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -152,7 +202,8 @@ impl ArborApp {
             }
         }
     }
-    fn export(&mut self) {
+
+    pub(crate) fn export(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{}.json", self.doc.name))
             .add_filter("Arbre Arbor", &["json"])
@@ -165,7 +216,8 @@ impl ArborApp {
             }
         }
     }
-    fn import(&mut self) {
+
+    pub(crate) fn import(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Arbre Arbor", &["json"])
             .pick_file()
@@ -185,30 +237,33 @@ impl ArborApp {
             self.notify("Fichier invalide : importez un arbre Arbor au format JSON.");
         }
     }
-    fn fit(&mut self, rect: Rect) {
+
+    pub(crate) fn fit(&mut self, ctx: &egui::Context, rect: Rect) {
+        let half_w = |n: &Node| self.node_w(ctx, n) / 2.0;
         let min_x = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.x - NODE_W / 2.0)
+            .map(|n| n.x - half_w(n))
             .fold(f32::INFINITY, f32::min);
         let max_x = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.x + NODE_W / 2.0)
+            .map(|n| n.x + half_w(n))
             .fold(f32::NEG_INFINITY, f32::max);
+        let half_h = self.node_h() / 2.0;
         let min_y = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.y - NODE_H / 2.0)
+            .map(|n| n.y - half_h)
             .fold(f32::INFINITY, f32::min);
         let max_y = self
             .doc
             .nodes
             .iter()
-            .map(|n| n.y + NODE_H / 2.0)
+            .map(|n| n.y + half_h)
             .fold(f32::NEG_INFINITY, f32::max);
         self.zoom = ((rect.width() - 90.0) / (max_x - min_x))
             .min((rect.height() - 130.0) / (max_y - min_y))
@@ -219,493 +274,87 @@ impl ArborApp {
         );
         self.initialized = true;
     }
-    fn world(&self, x: f32, y: f32) -> Pos2 {
+
+    pub(crate) fn world(&self, x: f32, y: f32) -> Pos2 {
         Pos2::new(x * self.zoom + self.pan.x, y * self.zoom + self.pan.y)
     }
-    fn node_rect(&self, x: f32, y: f32) -> Rect {
+
+    /// Hauteur d'un nœud : réduite en mode « titres seuls ».
+    pub(crate) fn node_h(&self) -> f32 {
+        if self.titles_only {
+            theme::NODE_H_COMPACT
+        } else {
+            theme::NODE_H
+        }
+    }
+
+    /// Largeur d'un nœud : épouse le texte affiché (titre, et sous-titre hors mode
+    /// compact), avec bornes pour rester lisible. La mesure est mémoïsée par egui :
+    /// coût par frame négligeable.
+    pub(crate) fn node_w(&self, ctx: &egui::Context, n: &Node) -> f32 {
+        use eframe::egui::{Color32, FontId};
+        let editing = self.edit.as_ref().filter(|e| e.node == n.id);
+        let mut extra = 0.0;
+        let cap = if editing.is_some() { 460.0 } else { 300.0 };
+        let text = match editing {
+            Some(e) => {
+                extra = 14.0; // place pour le curseur
+                e.buffer.clone()
+            }
+            None => n.label.chars().take(17).collect(),
+        };
+        let title_w = ctx
+            .fonts(|f| {
+                f.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE)
+                    .size()
+                    .x
+            });
+        let base = if self.show_icons { 50.0 } else { 14.0 };
+        let mut w = base + title_w + 18.0 + extra;
+        if !self.titles_only {
+            let sub = node_subtitle(n, &self.doc.root_id);
+            let sub_w = ctx
+                .fonts(|f| {
+                    f.layout_no_wrap(sub, FontId::proportional(10.0), Color32::WHITE)
+                        .size()
+                        .x
+                });
+            w = w.max(14.0 + sub_w + 16.0);
+        }
+        w.clamp(96.0, cap)
+    }
+
+    pub(crate) fn node_rect_w(&self, x: f32, y: f32, w: f32) -> Rect {
         Rect::from_center_size(
             self.world(x, y),
-            Vec2::new(NODE_W * self.zoom, NODE_H * self.zoom),
+            Vec2::new(w * self.zoom, self.node_h() * self.zoom),
         )
     }
-    fn matches(&self, id: &str) -> bool {
-        self.doc
-            .find(id)
-            .map(|n| {
-                n.label.to_lowercase().contains(&self.search.to_lowercase())
-                    || n.children().iter().any(|c| self.matches(c))
-            })
-            .unwrap_or(false)
+
+    /// Rayon (px écran) du cercle en mode « Bulles ».
+    pub(crate) fn bubble_r(&self) -> f32 {
+        17.0 * self.zoom
     }
 
-    fn explorer(&mut self, ui: &mut egui::Ui, id: &str, level: usize) {
-        let Some(n) = self.doc.find(id).cloned() else {
-            return;
-        };
-        if !self.search.is_empty() && !self.matches(id) {
-            return;
+    /// Rect d'interaction d'un nœud : la boîte rectangulaire standard, ou le
+    /// carré englobant le cercle en mode « Bulles » (clics, ports, double-clic).
+    pub(crate) fn node_hit_rect(&self, x: f32, y: f32, w: f32) -> Rect {
+        if self.bubbles {
+            Rect::from_center_size(self.world(x, y), Vec2::splat(2.0 * self.bubble_r()))
+        } else {
+            self.node_rect_w(x, y, w)
         }
-        ui.horizontal(|ui| {
-            ui.add_space(level as f32 * 16.0);
-            if !n.children().is_empty() {
-                ui.label("⌄");
-            } else {
-                ui.add_space(12.0);
-            }
-            let active = self.selected == id;
-            if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new(&n.label)
-                            .color(if active {
-                                ORANGE
-                            } else {
-                                Color32::from_rgb(183, 195, 216)
-                            })
-                            .size(12.0),
-                    )
-                    .fill(if active {
-                        Color32::from_rgb(49, 37, 31)
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .frame(active),
-                )
-                .clicked()
-            {
-                self.selected = id.into();
-            }
-        });
-        for child in n.children() {
-            self.explorer(ui, child, level + 1);
-        }
-    }
-
-    fn inspector(&mut self, ui: &mut egui::Ui) {
-        let Some(n) = self.doc.find(&self.selected).cloned() else {
-            return;
-        };
-        ui.horizontal(|ui| {
-            ui.heading("Propriétés");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(format!(
-                    "#{:02}",
-                    self.doc
-                        .nodes
-                        .iter()
-                        .position(|v| v.id == n.id)
-                        .unwrap_or(0)
-                        + 1
-                ));
-            });
-        });
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(15.0);
-        ui.label(
-            egui::RichText::new(&n.label)
-                .size(19.0)
-                .color(color(&n.color)),
-        );
-        ui.label(
-            egui::RichText::new(if n.id == self.doc.root_id {
-                "Nœud racine"
-            } else {
-                "Nœud sélectionné"
-            })
-            .color(MUTED)
-            .size(11.0),
-        );
-        ui.add_space(18.0);
-        ui.label("Nom du nœud");
-        let mut label = n.label.clone();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut label)
-                    .id(egui::Id::new("node-name"))
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
-            self.remember();
-            if let Some(n) = self.doc.find_mut(&self.selected) {
-                n.label = label;
-            }
-        }
-        ui.add_space(10.0);
-        ui.label("Description");
-        let mut description = n.description.clone();
-        if ui
-            .add(
-                egui::TextEdit::multiline(&mut description)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
-            self.remember();
-            if let Some(n) = self.doc.find_mut(&self.selected) {
-                n.description = description;
-            }
-        }
-        ui.add_space(12.0);
-        ui.label("Couleur");
-        ui.horizontal(|ui| {
-            for name in ["purple", "orange", "blue", "green", "pink", "gray"] {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(if n.color == name { "✓" } else { "●" })
-                                .color(color(name)),
-                        )
-                        .frame(n.color == name),
-                    )
-                    .clicked()
-                {
-                    self.remember();
-                    if let Some(n) = self.doc.find_mut(&self.selected) {
-                        n.color = name.into();
-                    }
-                }
-            }
-        });
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(12.0);
-        ui.label("Ajouter un nœud");
-        ui.horizontal(|ui| {
-            if ui.button("↙ À gauche").clicked() {
-                self.add("left");
-            }
-            if ui.button("↘ À droite").clicked() {
-                self.add("right");
-            }
-        });
-        ui.label(
-            egui::RichText::new(
-                "Un enfant à gauche, un enfant à droite.\nÀ vous de construire votre arbre.",
-            )
-            .size(11.0)
-            .color(MUTED),
-        );
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(12.0);
-        ui.label("Hiérarchie");
-        if let Some(parent) = &n.parent_id {
-            if let Some(p) = self.doc.find(parent).cloned() {
-                ui.label(egui::RichText::new("Nœud parent").size(10.0).color(MUTED));
-                if ui.button(&p.label).clicked() {
-                    self.selected = p.id;
-                }
-            }
-        }
-        ui.label(egui::RichText::new("Nœuds enfants").size(10.0).color(MUTED));
-        for child in n.children() {
-            if let Some(c) = self.doc.find(child).cloned() {
-                if ui.button(format!("↳ {}", c.label)).clicked() {
-                    self.selected = c.id;
-                }
-            }
-        }
-        ui.add_space(20.0);
-        ui.separator();
-        ui.add_space(10.0);
-        if ui
-            .add_enabled(
-                n.id != self.doc.root_id,
-                egui::Button::new(
-                    egui::RichText::new("Supprimer le nœud")
-                        .color(Color32::from_rgb(238, 137, 148)),
-                ),
-            )
-            .clicked()
-        {
-            self.delete();
-        }
-        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            ui.add_space(15.0);
-            ui.label(
-                egui::RichText::new("Astuce : double-cliquez sur un nœud\npour le renommer.")
-                    .size(11.0)
-                    .color(MUTED),
-            );
-        });
-    }
-
-    fn canvas(&mut self, ui: &mut egui::Ui) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        if !self.initialized {
-            self.fit(rect);
-        }
-        let (pointer, pressed, released, delta, scroll, space) = ui.input(|i| {
-            (
-                i.pointer.hover_pos(),
-                i.pointer.primary_pressed(),
-                i.pointer.primary_released(),
-                i.pointer.delta(),
-                i.raw_scroll_delta.y,
-                i.key_down(Key::Space),
-            )
-        });
-        let hovered = response.hovered();
-        if hovered && scroll != 0.0 {
-            let center = pointer.unwrap_or(rect.center());
-            let old = self.zoom;
-            self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.2, 2.0);
-            self.pan = Vec2::new(
-                center.x - (center.x - self.pan.x) * self.zoom / old,
-                center.y - (center.y - self.pan.y) * self.zoom / old,
-            );
-        }
-        if hovered && pressed {
-            if let Some(p) = pointer {
-                let mut port_clicked = false;
-                if !self.hand && !space {
-                    if let Some(sel) = self.doc.find(&self.selected).cloned() {
-                    let r = self.node_rect(sel.x, sel.y);
-                    let port_radius = (11.0 * self.zoom).max(9.0);
-                    let left_port = Pos2::new(r.left(), r.center().y);
-                    let right_port = Pos2::new(r.right(), r.center().y);
-                    if p.distance(left_port) <= port_radius {
-                        self.add("left");
-                        port_clicked = true;
-                    } else if p.distance(right_port) <= port_radius {
-                        self.add("right");
-                        port_clicked = true;
-                    }
-                    }
-                }
-                if !port_clicked {
-                    let hit = self
-                        .doc
-                        .nodes
-                        .iter()
-                        .rev()
-                        .find(|n| self.node_rect(n.x, n.y).contains(p))
-                        .cloned();
-                    if let Some(n) = hit.filter(|_| !self.hand && !space) {
-                        self.selected = n.id.clone();
-                        self.drag = Some(Drag {
-                            node: Some(n.id),
-                            start: p,
-                            origin: Pos2::new(n.x, n.y),
-                            moved: false,
-                        });
-                    } else {
-                        self.drag = Some(Drag {
-                            node: None,
-                            start: p,
-                            origin: Pos2::new(self.pan.x, self.pan.y),
-                            moved: false,
-                        });
-                    }
-                }
-            }
-        }
-        if let Some(d) = &mut self.drag {
-            if let Some(p) = pointer {
-                let dx = p.x - d.start.x;
-                let dy = p.y - d.start.y;
-                if dx.abs() + dy.abs() > 3.0 && !d.moved {
-                    d.moved = true;
-                    if d.node.is_some() {
-                        self.undo.push(self.doc.clone());
-                        self.redo.clear();
-                        self.dirty = true;
-                    }
-                }
-                if d.moved {
-                    if let Some(id) = &d.node {
-                        if let Some(n) = self.doc.find_mut(id) {
-                            n.x = d.origin.x + dx / self.zoom;
-                            n.y = d.origin.y + dy / self.zoom;
-                            self.dirty = true;
-                            self.changed = Instant::now();
-                        }
-                    } else {
-                        self.pan = Vec2::new(d.origin.x + dx, d.origin.y + dy);
-                    }
-                }
-            }
-        }
-        if released {
-            self.drag = None;
-        }
-        if response.double_clicked() {
-            if let Some(p) = pointer {
-                if let Some(n) = self
-                    .doc
-                    .nodes
-                    .iter()
-                    .find(|n| self.node_rect(n.x, n.y).contains(p))
-                {
-                    self.selected = n.id.clone();
-                    ui.memory_mut(|m| m.request_focus(egui::Id::new("node-name")));
-                }
-            }
-        }
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, BG);
-        if self.grid {
-            let step = (24.0 * self.zoom).max(16.0);
-            let mut x = self.pan.x.rem_euclid(step);
-            while x < rect.width() {
-                let mut y = self.pan.y.rem_euclid(step);
-                while y < rect.height() {
-                    painter.circle_filled(
-                        rect.min + Vec2::new(x, y),
-                        0.8,
-                        Color32::from_rgb(48, 57, 73),
-                    );
-                    y += step;
-                }
-                x += step;
-            }
-        }
-        for n in &self.doc.nodes {
-            for child in n.children() {
-                if let Some(c) = self.doc.find(child) {
-                    let a = self.world(n.x, n.y + NODE_H / 2.0);
-                    let b = self.world(c.x, c.y - NODE_H / 2.0);
-                    let control = ((b.y - a.y) * 0.6).max(35.0);
-                    let p1 = Pos2::new(a.x, a.y + control);
-                    let p2 = Pos2::new(b.x, b.y - control);
-                    let points = (0..=24)
-                        .map(|i| {
-                            let t = i as f32 / 24.0;
-                            let u = 1.0 - t;
-                            a.to_vec2() * (u * u * u)
-                                + p1.to_vec2() * (3.0 * u * u * t)
-                                + p2.to_vec2() * (3.0 * u * t * t)
-                                + b.to_vec2() * (t * t * t)
-                        })
-                        .map(|v| Pos2::new(v.x, v.y))
-                        .collect();
-                    painter.line(
-                        points,
-                        Stroke::new(
-                            1.7_f32,
-                            if n.id == self.selected || c.id == self.selected {
-                                color(&n.color)
-                            } else {
-                                Color32::from_rgb(66, 75, 93)
-                            },
-                        ),
-                    );
-                    painter.circle_filled(a, 3.0, MUTED);
-                    painter.circle_filled(b, 3.0, MUTED);
-                }
-            }
-        }
-        for n in &self.doc.nodes {
-            let r = self.node_rect(n.x, n.y);
-            let selected = n.id == self.selected;
-            let c = color(&n.color);
-            painter.rect_filled(r.expand(3.0), 11.0, Color32::from_black_alpha(45));
-            painter.rect_filled(
-                r,
-                11.0,
-                if selected {
-                    Color32::from_rgb(43, 35, 36)
-                } else {
-                    Color32::from_rgb(30, 37, 49)
-                },
-            );
-            painter.rect_stroke(
-                r,
-                11.0,
-                Stroke::new(
-                    if selected { 1.8_f32 } else { 1.0_f32 },
-                    if selected || n.id == self.doc.root_id {
-                        c
-                    } else {
-                        Color32::from_rgb(61, 70, 88)
-                    },
-                ),
-                egui::epaint::StrokeKind::Middle,
-            );
-            let icon = Rect::from_min_size(
-                r.min + Vec2::new(13.0 * self.zoom, 13.0 * self.zoom),
-                Vec2::splat(28.0 * self.zoom),
-            );
-            painter.rect_filled(icon, 7.0, c.gamma_multiply(0.15));
-            painter.text(
-                icon.center(),
-                Align2::CENTER_CENTER,
-                if n.id == self.doc.root_id {
-                    "⑂"
-                } else {
-                    "●"
-                },
-                FontId::proportional(17.0 * self.zoom),
-                c,
-            );
-            let label: String = n.label.chars().take(17).collect();
-            painter.text(
-                r.min + Vec2::new(50.0 * self.zoom, 27.0 * self.zoom),
-                Align2::LEFT_CENTER,
-                label,
-                FontId::proportional(13.0 * self.zoom),
-                Color32::from_rgb(230, 233, 241),
-            );
-            let subtitle = if n.id == self.doc.root_id {
-                "Le point de départ".into()
-            } else if n.children().is_empty() {
-                "Nœud feuille".into()
-            } else {
-                format!("{} nœud(s) enfant(s)", n.children().len())
-            };
-            painter.text(
-                r.min + Vec2::new(14.0 * self.zoom, 58.0 * self.zoom),
-                Align2::LEFT_CENTER,
-                subtitle,
-                FontId::proportional(10.0 * self.zoom),
-                MUTED,
-            );
-            if n.id == self.doc.root_id {
-                painter.text(
-                    r.center_top() - Vec2::new(0.0, 18.0),
-                    Align2::CENTER_CENTER,
-                    "RACINE",
-                    FontId::proportional(9.0),
-                    PURPLE,
-                );
-            }
-            if selected {
-                painter.circle_filled(r.right_top() + Vec2::new(-13.0, 0.0), 6.0, c);
-                let port_r = (10.0 * self.zoom).max(8.0);
-                for port in [
-                    Pos2::new(r.left(), r.center().y),
-                    Pos2::new(r.right(), r.center().y),
-                ] {
-                    painter.circle_filled(port, port_r, Color32::from_rgb(35, 31, 44));
-                    painter.circle_stroke(port, port_r, Stroke::new(1.4_f32, c));
-                    painter.text(
-                        port,
-                        Align2::CENTER_CENTER,
-                        "+",
-                        FontId::proportional((13.0 * self.zoom).max(11.0)),
-                        c,
-                    );
-                }
-            }
-        }
-        if hovered && (self.hand || space) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        if let Some(d) = &self.drag {
-            if d.moved {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            }
-        }
-        let _ = delta;
     }
 }
 
 impl eframe::App for ArborApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let typing = ctx.wants_keyboard_input();
+        // Garde-fou : si le nœud sélectionné n'existe plus (nouvel arbre, undo…),
+        // on revient sur la racine pour que l'UI reste cohérente.
+        if self.doc.find(&self.selected).is_none() {
+            self.selected = self.doc.root_id.clone();
+        }
+        let typing = ctx.wants_keyboard_input() || self.edit.is_some();
         let (undo, redo, save, import, left, right, fit, delete, help) = ctx.input(|i| {
             if typing || (i.keys_down.contains(&Key::Space) && !i.modifiers.command) {
                 (
@@ -752,149 +401,19 @@ impl eframe::App for ArborApp {
         if help {
             self.help = !self.help;
         }
-        egui::TopBottomPanel::top("header")
-            .exact_height(62.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(8.0);
-                    ui.heading(egui::RichText::new("arbor.").size(27.0).color(PURPLE));
-                    ui.add_space(22.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-                    ui.label(egui::RichText::new(&self.doc.name).size(13.0));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Exporter ↓").clicked() {
-                            self.export();
-                        }
-                        if ui.button("Importer").clicked() {
-                            self.import();
-                        }
-                        if ui.button("Aide").clicked() {
-                            self.help = !self.help;
-                        }
-                        if ui.button("Nouvel arbre +").clicked() {
-                            self.remember();
-                            self.doc = Document::new("Mon nouvel arbre");
-                            self.selected = self.doc.root_id.clone();
-                            self.initialized = false;
-                        }
-                        ui.label(
-                            egui::RichText::new("● Enregistré localement")
-                                .size(10.0)
-                                .color(Color32::from_rgb(122, 200, 161)),
-                        );
-                    });
-                });
-            });
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(27.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} nœuds · {} niveaux",
-                            self.doc.nodes.len(),
-                            self.doc.depth(&self.doc.root_id)
-                        ))
-                        .size(10.0)
-                        .color(MUTED),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new("Rust natif · Sans moteur web · v1.0.0")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new("Glisser pour déplacer · Molette pour zoomer")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                    });
-                });
-            });
-        egui::SidePanel::left("explorer")
-            .exact_width(220.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.add_space(10.0);
-                ui.heading(egui::RichText::new("EXPLORATEUR").size(11.0).color(MUTED));
-                ui.add_space(12.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Rechercher un nœud…")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(18.0);
-                ui.label(egui::RichText::new(&self.doc.name).size(12.0));
-                ui.add_space(9.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.explorer(ui, &self.doc.root_id.clone(), 0);
-                });
-            });
-        egui::SidePanel::right("properties")
-            .exact_width(260.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.add_space(10.0);
-                self.inspector(ui);
-            });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("Arbre principal").size(13.0));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Ajuster").clicked() {
-                        self.initialized = false;
-                    }
-                    if ui.button("Réorganiser").clicked() {
-                        self.remember();
-                        self.doc.layout();
-                        self.initialized = false;
-                    }
-                    ui.checkbox(&mut self.grid, "Grille");
-                });
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.selectable_label(!self.hand, "↖ Sélection").clicked() {
-                    self.hand = false;
-                }
-                if ui.selectable_label(self.hand, "✋ Déplacer").clicked() {
-                    self.hand = true;
-                }
-                ui.separator();
-                if ui.button("+ Gauche").clicked() {
-                    self.add("left");
-                }
-                if ui.button("+ Droite").clicked() {
-                    self.add("right");
-                }
-                ui.separator();
-                if ui
-                    .add_enabled(!self.undo.is_empty(), egui::Button::new("↶"))
-                    .clicked()
-                {
-                    self.undo();
-                }
-                if ui
-                    .add_enabled(!self.redo.is_empty(), egui::Button::new("↷"))
-                    .clicked()
-                {
-                    self.redo();
-                }
-                ui.label(format!("{} %", (self.zoom * 100.0).round()));
-            });
-            self.canvas(ui);
-        });
-        if self.help {
-            egui::Window::new("Faites grandir vos idées.").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| { ui.set_width(360.0); ui.label("Sélectionnez un nœud, puis ajoutez un enfant à gauche ou à droite."); ui.add_space(12.0); ui.label("← / → : ajouter un enfant\nGlisser un nœud : déplacer\nGlisser le fond / Espace : déplacer le canvas\nMolette : zoomer\nF : ajuster la vue\nCtrl/Cmd Z : annuler\nCtrl/Cmd Maj Z : rétablir\nCtrl/Cmd S : exporter\nCtrl/Cmd O : importer\nSuppr : supprimer la branche"); ui.add_space(12.0); ui.label(egui::RichText::new("100 % Rust natif. Aucun moteur web, aucun Node.js.").color(PURPLE)); if ui.button("Fermer").clicked() { self.help = false; } });
-        }
+        self.top_bar(ctx);
+        self.status_bar(ctx);
+        self.explorer_panel(ctx);
+        self.properties_panel(ctx);
+        self.central_panel(ctx);
+        self.help_window(ctx);
+        self.image_export_dialog(ctx);
         let show_toast = !self.toast.is_empty() && self.toast_at.elapsed() < Duration::from_secs(3);
         if show_toast {
             egui::Window::new("notification")
                 .title_bar(false)
                 .resizable(false)
-                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -45.0))
+                .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -45.0))
                 .show(ctx, |ui| {
                     ui.label(&self.toast);
                 });
@@ -902,7 +421,7 @@ impl eframe::App for ArborApp {
         if self.dirty && self.changed.elapsed() > Duration::from_millis(450) {
             self.save();
         }
-        if self.drag.is_some() || self.dirty || show_toast {
+        if self.drag.is_some() || self.edit.is_some() || self.dirty || show_toast {
             ctx.request_repaint();
         }
     }

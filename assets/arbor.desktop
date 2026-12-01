@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Arbor
+Version=1.1.0
+GenericName=Éditeur d'arbres
+Comment=Éditeur d'arbres desktop natif, sans moteur web
+Exec=Arbor
+Icon=arbor
+Categories=Office;ProjectManagement;
+Terminal=false

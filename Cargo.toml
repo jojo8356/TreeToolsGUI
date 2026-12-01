@@ -1,17 +1,24 @@
 [package]
 name = "arbor-native"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Un éditeur d'arbres desktop natif, sans moteur web"
 license = "MIT"
 
 [dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+clap = { version = "4.6", features = ["derive", "cargo"] }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Parseur SVG de resvg : interprète les vrais fichiers Lucide (courbes, arcs,
+# caps ronds) sans aucune conversion maison.
+usvg = { version = "0.45.1", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rfd = "0.15"
 directories = "6.0"
 uuid = { version = "1.16", features = ["v4"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ab_glyph = "0.2"
 
 [profile.release]
 opt-level = 3

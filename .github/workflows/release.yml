@@ -1,0 +1,60 @@
+name: Release AppImage
+
+# Construit Arbor en mode release et publie une release GitHub avec
+# l'AppImage : déclenché par un push de tag (v*) ou manuellement.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Dépendances système (liens eframe + rfd)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libwayland-dev libxkbcommon-dev
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Préparer l'AppDir
+        run: |
+          mkdir -p AppDir/usr/bin \
+                   AppDir/usr/share/applications \
+                   AppDir/usr/share/icons/hicolor/256x256/apps
+          cp target/release/arbor-native AppDir/usr/bin/Arbor
+          cp assets/arbor.desktop AppDir/usr/share/applications/arbor.desktop
+          cp assets/icon-256.png AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png
+
+      - name: Construire l'AppImage (linuxdeploy)
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            -d AppDir/usr/share/applications/arbor.desktop \
+            -i AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png \
+            --output appimage
+          f=$(ls Arbor*.AppImage | head -1)
+          mv "$f" "Arbor-${GITHUB_REF_NAME#v}-x86_64.AppImage"
+          ls -la Arbor-*.AppImage
+
+      - name: Publier la release GitHub
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Arbor-*-x86_64.AppImage
+          generate_release_notes: true
