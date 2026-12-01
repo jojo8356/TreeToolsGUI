@@ -72,6 +72,8 @@ Arbor est une application **desktop native 100 % Rust**. Aucun moteur web (Chrom
 
 > **Aucune dépendance réseau, aucun moteur JS, aucune embed DB** : tout le state est en mémoire, persisté dans un unique fichier JSON.
 
+> **Distribution** : release GitHub au tag `v*` via `.github/workflows/release.yml` — build Rust sur ubuntu-22.04 + empaquetage **AppImage** (linuxdeploy pré-extrait pour le déploiement des libs, appimagetool standalone pré-extrait pour l'empaquetage, aucun FUSE requis ; `APPIMAGE_EXTRACT_AND_RUN` proscrit car il casse la phase de copie de linuxdeploy). Artefact : `Arbor-<version>-x86_64.AppImage`.
+
 ---
 
 ## 3. Langage & compilation
