@@ -40,19 +40,17 @@ jobs:
           cp assets/icon-256.png AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png
 
       - name: Construire l'AppImage (linuxdeploy + appimagetool)
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -x
           wget -q --tries=3 --retry-connrefused \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
-          # Pré-extraction de linuxdeploy : exécution sans FUSE ni isolation.
+          # Pré-extraction : linuxdeploy tourne sans FUSE. PAS de
+          # APPIMAGE_EXTRACT_AND_RUN : empiriquement, cette variable fait mourir
+          # linuxdeploy en silence pendant « Copying files into AppDir ».
           ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
           mv squashfs-root linuxdeploy-root
           LD="linuxdeploy-root/AppRun"
-          # 1) linuxdeploy déploie le binaire, l'icône, le .desktop et les
-          #    bibliothèques partagées dans l'AppDir (sans plugin de sortie).
           if ! "$LD" \
               --appdir AppDir \
               -d AppDir/usr/share/applications/arbor.desktop \
@@ -64,33 +62,21 @@ jobs:
             exit 1
           fi
           DEST="Arbor-${GITHUB_REF_NAME#v}-x86_64.AppImage"
-          # 2) Empaquetage avec l'appimagetool EMBARQUÉ dans linuxdeploy, lui
-          #    aussi pré-extrait : aucun AppImage imbriqué n'est exécuté, donc
-          #    aucun besoin de FUSE nulle part.
+          # appimagetool embarqué dans linuxdeploy, pré-extrait aussi : aucun
+          # AppImage imbriqué exécuté, aucun FUSE requis.
           IT=$(find linuxdeploy-root -name 'appimagetool*.AppImage' | head -1)
-          fail() {
-            tail -n 40 "$1" | while IFS= read -r line; do echo "::error::${line:0:250}"; done
+          if [ -z "$IT" ]; then
+            wget -q --tries=3 --retry-connrefused \
+              https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            chmod +x appimagetool-x86_64.AppImage
+            IT="appimagetool-x86_64.AppImage"
+          fi
+          "$IT" --appimage-extract >/dev/null
+          if ! ./squashfs-root/AppRun AppDir "$DEST" > appimagetool.log 2>&1; then
+            tail -n 40 appimagetool.log | while IFS= read -r line; do
+              echo "::error::${line:0:250}"
+            done
             exit 1
-          }
-          if [ -n "$IT" ]; then
-            set +e
-            "$IT" --appimage-extract >/dev/null 2>&1
-            if [ -x squashfs-root/AppRun ]; then
-              ./squashfs-root/AppRun AppDir "$DEST" > appimagetool.log 2>&1
-              [ -f "$DEST" ] || fail appimagetool.log
-            else
-              # Repli : plugin appimage natif de linuxdeploy (env extract-and-run).
-              "$LD" --appdir AppDir \
-                -d AppDir/usr/share/applications/arbor.desktop \
-                -i AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png \
-                --output appimage > plugin.log 2>&1 || fail plugin.log
-            fi
-            set -e
-          else
-            "$LD" --appdir AppDir \
-              -d AppDir/usr/share/applications/arbor.desktop \
-              -i AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png \
-              --output appimage > plugin.log 2>&1 || fail plugin.log
           fi
           rm -rf squashfs-root
           ls -la "$DEST"
