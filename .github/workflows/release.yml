@@ -62,16 +62,17 @@ jobs:
             exit 1
           fi
           DEST="Arbor-${GITHUB_REF_NAME#v}-x86_64.AppImage"
-          # appimagetool embarqué dans linuxdeploy, pré-extrait aussi : aucun
-          # AppImage imbriqué exécuté, aucun FUSE requis.
-          IT=$(find linuxdeploy-root -name 'appimagetool*.AppImage' | head -1)
-          if [ -z "$IT" ]; then
-            wget -q --tries=3 --retry-connrefused \
-              https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-            chmod +x appimagetool-x86_64.AppImage
-            IT="appimagetool-x86_64.AppImage"
+          # appimagetool standalone (asset vérifié, AppImage/appimagetool),
+          # pré-extrait : aucun AppImage exécuté, aucun FUSE requis.
+          wget -q --tries=3 --retry-connrefused \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool-x86_64.AppImage
+          ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null
+          if [ ! -x squashfs-root/AppRun ]; then
+            echo "::error::extraction d'appimagetool sans squashfs-root/AppRun"
+            ls -la squashfs-root || true
+            exit 1
           fi
-          "$IT" --appimage-extract >/dev/null
           if ! ./squashfs-root/AppRun AppDir "$DEST" > appimagetool.log 2>&1; then
             tail -n 40 appimagetool.log | while IFS= read -r line; do
               echo "::error::${line:0:250}"
