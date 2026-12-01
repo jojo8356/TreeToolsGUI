@@ -41,14 +41,26 @@ jobs:
 
       - name: Construire l'AppImage (linuxdeploy)
         run: |
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          set -x
+          wget -q --tries=3 --retry-connrefused \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy-x86_64.AppImage \
-            --appdir AppDir \
-            -d AppDir/usr/share/applications/arbor.desktop \
-            -i AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png \
-            --output appimage
-          f=$(ls Arbor*.AppImage | head -1)
+          # Pré-extraction : exécution sans FUSE ni isolation, y compris pour
+          # l'appimagetool interne qu'appelle linuxdeploy avec --output appimage.
+          ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
+          LD="squashfs-root/AppRun"
+          if ! "$LD" \
+              --appdir AppDir \
+              -d AppDir/usr/share/applications/arbor.desktop \
+              -i AppDir/usr/share/icons/hicolor/256x256/apps/arbor.png \
+              --output appimage > linuxdeploy.log 2>&1; then
+            # Rendre l'erreur lisible depuis les annotations du check-run.
+            tail -n 20 linuxdeploy.log | while IFS= read -r line; do
+              echo "::error::${line:0:250}"
+            done
+            exit 1
+          fi
+          f=$(find . -maxdepth 1 -name '*.AppImage' ! -name 'linuxdeploy*' | head -1)
           mv "$f" "Arbor-${GITHUB_REF_NAME#v}-x86_64.AppImage"
           ls -la Arbor-*.AppImage
 
